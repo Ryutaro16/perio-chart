@@ -3141,46 +3141,75 @@ function stripSheetHTML(p, ex) {
 // 紙を横長に持って読むとき：左＝先に入る辺、上＝画像の右。上下の位置は settings.stripOff.c（mm、＋で上へ）
 const CARD = { w: 100, h: 148, pxmm: 12 };
 const stripOff = () => ({ c: 0, ...(settings.stripOff || {}) });
-// 画像は枠と日付だけの細長い形にする（2026-11-14：100×148mm の画像だと、プリンターが幅に合わせて縮め、枠が長さ約130mm になった）。
-// 細長いと、プリンターは長さに合わせて縮めるので、枠が紙の長さいっぱい近くまで大きくなる。プリンターは画像を紙の真ん中に置く
+// PDF にして刷る（2026-12-05）：画像だと iPhone・プリンターが余白を取って縮め、枠が長さ約10〜13cm になった。
+// PDF のページを用紙と同じ 100×148mm にし、枠を90度回して長い辺に沿わせる。枠の長さは settings.cardLen（初期140mm、130〜148mm）
+const CARD_LEN0 = 140;
+const cardLen = () => Math.max(130, Math.min(CARD.h, Number(settings.cardLen) || CARD_LEN0));
 function cardSize() {
-  const off = stripOff(), PH = CARD.h, L = PH - 2, k = L / STRIP.w, Hs = STRIP.h * k, dateH = 6, blockH = dateH + Hs;
-  return { PH, L, k, Hs, dateH, blockH, PW: blockH + 4 + 2 * Math.abs(off.c), off };
+  const off = stripOff(), PW = CARD.w, PH = CARD.h, L = cardLen(), k = L / STRIP.w, Hs = STRIP.h * k, dateH = 6, blockH = dateH + Hs;
+  return { PW, PH, L, k, Hs, dateH, blockH, off };
 }
 function cardPageSVG(p, ex) {
   const { PH, PW, L, Hs, dateH, blockH, off } = cardSize();
   const X0 = (PW - blockH) / 2 + off.c; // ＋で上へ（紙を横長に持ったとき）
+  const Y0 = (PH - L) / 2;
   const date = `${esc(warekiShort(ex.date))}${isBasic(ex) ? '　基本検査' : ''}`;
   const no = esc(p.chartNo ? `No.${p.chartNo}` : '');
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${PW * CARD.pxmm}" height="${PH * CARD.pxmm}" viewBox="0 0 ${PW} ${PH}">
     <rect x="0" y="0" width="${PW}" height="${PH}" fill="#fff"/>
-    <g transform="translate(${(X0 + blockH).toFixed(2)} 1) rotate(90)" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', sans-serif" fill="#111">
+    <g transform="translate(${(X0 + blockH).toFixed(2)} ${Y0.toFixed(2)}) rotate(90)" font-family="'Hiragino Sans', 'Hiragino Kaku Gothic ProN', sans-serif" fill="#111">
       <text x="2" y="4.3" font-size="3.6" font-weight="700">${date}</text><text x="32" y="4.3" font-size="3.2" fill="#555">${no}</text>
       <svg x="0" y="${dateH}" width="${L}" height="${Hs.toFixed(2)}" viewBox="0 0 ${STRIP.w} ${STRIP.h}">${stripMarkup(ex)}</svg>
     </g></svg>`;
 }
-async function cardPagePNG(p, ex) {
+async function cardPageCanvas(p, ex) {
   const url = URL.createObjectURL(new Blob([cardPageSVG(p, ex)], { type: 'image/svg+xml' }));
   try {
     const img = new Image();
-    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('画像を作れませんでした')); img.src = url; });
+    await new Promise((res, rej) => { img.onload = res; img.onerror = () => rej(new Error('印刷用の画像を作れませんでした')); img.src = url; });
     const { PW, PH } = cardSize();
     const cv = document.createElement('canvas');
     cv.width = Math.round(PW * CARD.pxmm); cv.height = Math.round(PH * CARD.pxmm);
     const g = cv.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
     g.drawImage(img, 0, 0, cv.width, cv.height);
-    return await new Promise((res) => cv.toBlob(res, 'image/png'));
+    return cv;
   } finally { URL.revokeObjectURL(url); }
 }
+// 1ページの PDF（ページ＝wmm×hmm、JPEG を1枚ページいっぱいに置く）を作る。外部の部品は使わない
+function jpegPDF(jpg, wpx, hpx, wmm, hmm) {
+  const pt = (mm) => (mm * 72 / 25.4).toFixed(2), W = pt(wmm), H = pt(hmm);
+  const enc = new TextEncoder(), parts = [], offs = [];
+  let len = 0;
+  const add = (x) => { const b = typeof x === 'string' ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const obj = (n, body) => { offs[n] = len; add(`${n} 0 obj\n`); body(); add('\nendobj\n'); };
+  const content = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+  add('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  obj(1, () => add('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => add('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'));
+  obj(3, () => add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`));
+  obj(4, () => { add(`<< /Type /XObject /Subtype /Image /Width ${wpx} /Height ${hpx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`); add(jpg); add('\nendstream'); });
+  obj(5, () => add(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`));
+  const xref = len;
+  add(`xref\n0 6\n0000000000 65535 f \n${offs.slice(1).map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`);
+  add(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: 'application/pdf' });
+}
+async function cardPagePDF(p, ex) {
+  const cv = await cardPageCanvas(p, ex);
+  const jb = await new Promise((res) => cv.toBlob(res, 'image/jpeg', 0.95));
+  const jpg = new Uint8Array(await jb.arrayBuffer());
+  return { pdf: jpegPDF(jpg, cv.width, cv.height, CARD.w, CARD.h), png: await new Promise((res) => cv.toBlob(res, 'image/png')) };
+}
 async function printStripCard(p, ex) {
-  openDialog(`<div class="dlg-body"><div class="spin"></div><p class="dlg-msg" style="text-align:center">印刷用の画像を作っています…</p></div>`);
-  let blob;
-  try { blob = await cardPagePNG(p, ex); } catch (e) { closeDialog(); await notify(String(e.message || e)); return; }
-  const file = new File([blob], `perio-${(p.chartNo || 'chart').replace(/[^\w-]/g, '')}-${ex.date || ''}.png`, { type: 'image/png' });
-  const view = URL.createObjectURL(blob);
+  openDialog(`<div class="dlg-body"><div class="spin"></div><p class="dlg-msg" style="text-align:center">印刷用のPDFを作っています…</p></div>`);
+  let out;
+  try { out = await cardPagePDF(p, ex); } catch (e) { closeDialog(); await notify(String(e.message || e)); return; }
+  const file = new File([out.pdf], `perio-${(p.chartNo || 'chart').replace(/[^\w-]/g, '')}-${ex.date || ''}.pdf`, { type: 'application/pdf' });
+  const view = URL.createObjectURL(out.png);
   openDialog(`<div class="dlg-body"><h2>150×94mm の紙に刷る</h2>
-    <div class="cardprev"><img src="${view}" alt="印刷する画像"></div>
+    <div class="cardprev"><img src="${view}" alt="印刷する内容（ポストカード1枚分）"></div>
+    <p class="sub" style="text-align:center">ポストカード（100×148mm）1枚分のPDF・枠の長さ ${cardLen()}mm</p>
     <ol class="cardsteps"><li>下の「共有・プリント」→ 共有の画面で「<b>プリント</b>」</li><li>用紙サイズは「<b>ポストカード</b>」</li><li>紙は<b>短い辺から</b>プリンターに入れる</li></ol>
     <div class="dlg-actions"><button class="btn" data-close>閉じる</button><button class="btn primary big" id="cardShare">共有・プリント</button></div></div>`);
   const d = $('#dlg');
@@ -3199,10 +3228,12 @@ function printStrip(p, ex) {
 function stripSettingsHTML() {
   const sc = stripScale(), off = stripOff(), pct = (v) => `${(v * 100).toFixed(1)}%`;
   return `<section class="card"><h2>紙カルテ用の印刷</h2>
-    <h3 class="exh">150×94mm の紙（画像にして刷る）</h3>
+    <h3 class="exh">150×94mm の紙（PDFにして刷る）</h3>
     <p class="sub">共有の画面で「プリント」、用紙サイズは「ポストカード」、紙は短い辺から入れます。枠が紙の上か下に寄るときは、ここで動かします（紙を横長に、文字が読める向きで持ったとき）。</p>
     <div class="row-tools stmove"><button class="btn" data-mv="up">↑ 上へ 1mm</button><button class="btn" data-mv="down">↓ 下へ 1mm</button>
-      <span class="sub">いま：${off.c === 0 ? '真ん中' : off.c > 0 ? `上へ ${off.c}mm` : `下へ ${-off.c}mm`}</span>
+      <span class="sub">いま：${off.c === 0 ? '真ん中' : off.c > 0 ? `上へ ${off.c}mm` : `下へ ${-off.c}mm`}</span></div>
+    <p class="sub">枠の長さ：両端が切れたら縮め、余白が残ったら伸ばします（${130}〜${CARD.h}mm）。</p>
+    <div class="row-tools stmove"><button class="btn" data-len="-1">− 1mm</button><span class="sub">いま：<b>${cardLen()}mm</b>${settings.cardLen ? '' : '（初期値）'}</span><button class="btn" data-len="1">＋ 1mm</button>
       <button class="btn primary" id="stprint">試しに刷る</button></div>
     <h3 class="exh">A4に刷って切る（枠 横${STRIP.w}mm×縦${STRIP.h}mm）</h3>
     <p class="sub">今の倍率：横 ${pct(sc.x)}・縦 ${pct(sc.y)}${settings.stripScale ? '' : (isIOS() ? '（iPhone の初期値）' : '')}。刷れた枠の横と縦を測って入れると、次から合います。</p>
@@ -3229,7 +3260,12 @@ function bindStripSettings() {
     await saveSettings();
     showSettings();
   }));
-  $('#streset').onclick = async () => { delete settings.stripScale; delete settings.stripOff; await saveSettings(); showSettings(); };
+  document.querySelectorAll('[data-len]').forEach((b) => (b.onclick = async () => {
+    settings.cardLen = Math.max(130, Math.min(CARD.h, cardLen() + Number(b.dataset.len)));
+    await saveSettings();
+    showSettings();
+  }));
+  $('#streset').onclick = async () => { delete settings.stripScale; delete settings.stripOff; delete settings.cardLen; await saveSettings(); showSettings(); };
   $('#stprint').onclick = () => { const { patient, exams } = makeDemo(); printStripCard(patient, exams[0]); };
   $('#stprintA4').onclick = () => { const { patient, exams } = makeDemo(); printStrip(patient, exams[0]); };
 }
