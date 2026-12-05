@@ -834,7 +834,10 @@ async function openEditor(examId) {
       <div class="chartbox"><div class="chartvp" id="chartvp"><div class="chartsz" id="chartsz"><div id="chart"></div></div></div><div class="zoomctl" id="zoomctl"></div><div class="boptag" id="boptag" hidden></div></div></div>
     <div class="voicebar" id="voicebar" hidden></div>
     <div class="pad" id="pad"></div>
+    <button class="padshow" id="padshow">▲ 入力ボタン</button>
   </div>`;
+  setPadFold(padFoldSaved()); // iPhone で下の欄をたたんだ状態を覚えておく（iPad では CSS で効かない）
+  $('#padshow').onclick = () => setPadFold(false);
   $('#chartvp').addEventListener('scroll', () => placeBopTag(), { passive: true }); // チャートを動かしたら、出血のエリアの札がポケットの数字に重ならない所へ
   ed.prev = await findPrevExam(exam, true); // 前回比は同じ種類の検査と
   ed.showDiff = !!ed.prev;
@@ -1111,8 +1114,18 @@ async function flushSave() {
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden && ed.saveTimer) flushSave(); });
 
+// 下の欄（タブ・ボタン）をたたむ：iPhone だけ（app.css の media query の中で効く）
+const padFoldSaved = () => { try { return localStorage.getItem('perio-padfold') === '1'; } catch { return false; } };
+function setPadFold(on) {
+  const edEl = document.querySelector('.editor');
+  if (!edEl) return;
+  const was = edEl.classList.contains('padfold');
+  edEl.classList.toggle('padfold', on);
+  try { localStorage.setItem('perio-padfold', on ? '1' : '0'); } catch {}
+  if (was !== on) requestAnimationFrame(() => followCursor());
+}
 function padHTML() {
-  const tabs = `<div class="tabs">${edModes().map(([m, l]) => `<button class="tab${ed.mode === m ? ' on' : ''}" data-mode="${m}">${l}</button>`).join('')}</div>`;
+  const tabs = `<div class="tabs">${edModes().map(([m, l]) => `<button class="tab${ed.mode === m ? ' on' : ''}" data-mode="${m}">${l}</button>`).join('')}<button class="tab padfold" data-fold="1" title="下の欄をたたんで表を大きく">▼ たたむ</button></div>`;
   const T = ed.exam.teeth;
   const nav = (extra = '') => `<button class="tool" data-act="prev">◀ 戻る</button><button class="tool" data-act="next">進む ▶</button><button class="tool" data-act="clear">消去</button>${extra}`;
   let body = '';
@@ -1271,6 +1284,7 @@ function onPadTap(e) {
   const undo = ed.undo;
   ed.undo = null;
   if (b.dataset.act === 'undo' && undo) { undoBulk(undo); return touch(); }
+  if (b.dataset.fold) { ed.undo = undo; return setPadFold(true); }
   if (b.dataset.mode) { ed.mode = b.dataset.mode; return refresh(); }
   const num = b.dataset.num !== undefined ? Number(b.dataset.num) : null;
   const act = b.dataset.act;

@@ -435,6 +435,8 @@ i.dif.dn { color: #2563eb; }
 }
 .editor .brk { display: none; }
 .voicebar #vpad { display: none; } /* iPhone だけ出す */
+.tabs .padfold { display: none; flex: 0 0 auto; padding: 0 12px; } /* iPhone だけ出す */
+.padshow { display: none; width: 100%; align-items: center; justify-content: center; gap: 6px; border: 0; border-top: 1px solid var(--line); background: var(--card); color: var(--accent); font: inherit; font-size: 14px; font-weight: 700; padding: 7px 10px calc(7px + env(safe-area-inset-bottom)); cursor: pointer; }
 
 /* ---------- iPhone：縦（幅が狭い）と横（高さが低い）。チャートに場所をゆずるため、上と下を詰める ---------- */
 @media (max-width: 600px), (max-height: 500px) and (orientation: landscape) {
@@ -477,6 +479,10 @@ i.dif.dn { color: #2563eb; }
   .voicebar #vpad { display: inline-flex; }
   .editor.vfull:not(.padopen) .pad { display: none; }
   .editor.vfull:not(.padopen) .voicebar { padding-bottom: calc(4px + env(safe-area-inset-bottom)); }
+  /* 手で入れるときも、下の欄をたためる（タブの右端「▼ たたむ」→ 下の細い帯「▲ 入力ボタン」で出す） */
+  .tabs .padfold { display: inline-flex; }
+  .editor.padfold:not(.vfull) .pad { display: none; }
+  .editor.padfold:not(.vfull) .padshow { display: flex; }
 }
 /* 縦：上は2段（名前・日付・検査者・⚙ ／ 音声・印刷・完了）、数字は6個ずつ2段 */
 @media (max-width: 600px) {
