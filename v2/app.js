@@ -911,6 +911,7 @@ async function finishCheck(ex) {
 }
 
 function refresh() {
+  if (!voice.prov) checkVoiceFixes(); // 仮入力のあいだは確定してから判断する
   const m = ed.mode;
   $('#chart').innerHTML = chartHTML(ed.exam, {
     cursor: m === 'ppd' ? ed.seq[ed.cur] : null,
@@ -1527,7 +1528,8 @@ function voiceFinal(text) {
   const startIdx = voice.prov ? voice.prov.cur : ed.cur; // 話し始めたときのカーソル
   if (voice.prov && sameSpeech(voice.prov.text, text) && !CMD_RE.test(text)) { // 仮入力のまま確定
     const g = voice.prov.guide, quiet = /秒の間/.test(voice.cutReason || '');
-    voice.prov = null; voice.cue = null; voice.bopPopN = 0; addVoiceLog(text, startIdx); guide(quiet ? quietGuide(g) : g); return;
+    const pops = voice.prov.ops, gg = quiet ? quietGuide(g) : g;
+    voice.prov = null; voice.cue = null; voice.bopPopN = 0; addVoiceLog(text, startIdx, pops, gg); guide(gg); return;
   }
   if (!voice.prov) voice.cue = ed.cur;
   undoProv(); // 仮入力と違う文で確定したら、仮入力を戻してから入れ直す
@@ -1538,21 +1540,78 @@ function voiceFinal(text) {
   const quiet = /秒の間/.test(voice.cutReason || '');
   if (voice.mode === 'bop') bopCue(voice.lastOps);
   voice.bopPopN = 0;
-  addVoiceLog(text, startIdx);
-  guide(quiet ? quietGuide(voice.lastGuide) : voice.lastGuide);
+  const gg = quiet ? quietGuide(voice.lastGuide) : voice.lastGuide;
+  addVoiceLog(text, startIdx, voice.lastOps, gg);
+  guide(gg);
 }
 // 黙って区切ったときの案内：言葉の案内（「5番」など）は省き、音と警告・区切りの案内だけ残す。毎回の案内で聞き取りが止まらないように
 // 歯を選んだ・場所を言って入れたときの返事（reply）は省かない（2026-11-15：黙って区切られると「右上6」「近心 3」の声が出ていなかった）
 const quietGuide = (items) => (items || []).filter((g) => g.reply || g.tone === 'buzz' || g.tone === 'chime' || g.tone === 'pop' || /次、|取り消しました/.test(g.text || ''));
-const VOICE_LOG_MAX = 200;
-function addVoiceLog(text, startIdx) {
-  const s = ed.seq[startIdx];
+const VOICE_LOG_MAX = 2000;
+// 分析用に、その時の検査・入れ方・端末・設定・アプリの返事・話したあとの場所も残す（患者の名前は残さない）
+const deviceName = () => { const u = navigator.userAgent || ''; return /iPhone/.test(u) ? 'iPhone' : /iPad/.test(u) || (/Macintosh/.test(u) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/.test(u) ? 'Android' : 'パソコン'; };
+const guideSaid = (items) => {
+  if (!settings.guide.enabled || voice.muted) return '（案内オフ）';
+  if (!guideVol()) return '（音量0%）';
+  const TONE = { pop: 'ポッ', chime: 'チャイム', buzz: 'ブー', chk: 'ピピッ', ok: 'ピッ' };
+  return (items || []).filter((x) => x && (x.tone || x.text)).map((x) => (x.text ? `「${x.text}」` : TONE[x.tone] || x.tone)).join(' ');
+};
+const opLabel = (o) => (o.k == null || o.k === 'x' ? toothName(o.t) : siteName(o.t, o.k).replace('　', ' '));
+const opVal = (field, v) => (field === 'ppd' || field === 'mob' ? (v == null ? 'なし' : String(v)) : v ? 'あり' : 'なし');
+const FIELD_JA = { ppd: '', bop: '出血', pus: '排膿', mob: '動揺度' };
+function addVoiceLog(text, startIdx, ops, said) {
+  const s = ed.seq[startIdx], ex = ed.exam || {};
   const info = diagText(voice.diag, voice.cutReason);
   voice.diag = null; voice.cutReason = ''; voice.pend = '';
-  voice.log.unshift({ id: uid(), time: new Date().toLocaleString('ja-JP'), start: s ? siteName(s.t, s.k) : '', raw: text, result: voice.lastResult || '', ok: voice.ngNext ? false : null, correct: '', info });
+  const e = ed.seq[ed.cur], sel = voice.toothSel, id = uid();
+  voice.log.unshift({ id, time: new Date().toLocaleString('ja-JP'), start: s ? siteName(s.t, s.k) : '', raw: text, result: voice.lastResult || '', ok: voice.ngNext ? false : null, correct: '', info,
+    exam: String(ex.id || '').replace(/-/g, '').slice(0, 6), date: ex.date || '', kind: isBasic(ex) ? '基本' : '精密', mode: voice.mode === 'bop' ? '出血' : 'ポケット',
+    how: voice.mode === 'bop' || isBasic(ex) ? '' : isJump() ? '飛び飛び' : '順に',
+    end: sel ? `${toothName(sel.t)}${sel.side ? ' ' + sideName(sel.t, sel.side) : ''}（歯だけ選択）` : e ? siteName(e.t, e.k) : '',
+    said: guideSaid(said), dev: `${deviceName()}・${innerWidth > innerHeight ? '横' : '縦'}`,
+    set: `区切り${silenceSec() ? silenceSec() + '秒' : 'しない'}・返し方${replyMode()}・音量${Math.round(guideVol() * 100)}%` });
   voice.ngNext = false; voice.chkSeen = null;
   voice.log.length = Math.min(voice.log.length, VOICE_LOG_MAX);
+  if (!voice.prov) checkVoiceFixes(); // 仮入力のあいだは確定してから判断する
+  watchVoiceOps(id, ops);
   saveVoiceLog();
+}
+// あとで直した：声で入れた所を2分以内に別の値にした（ボタン・声・取り消し）ら、その聞き取りの行に残す
+const FIX_WATCH_MS = 120000;
+function watchVoiceOps(id, ops) {
+  if (!ops || !ops.length || !ed.exam) return;
+  const T = ed.exam.teeth, until = Date.now() + FIX_WATCH_MS, seen = new Set();
+  voice.watch ||= [];
+  for (const o of [...ops].reverse()) {
+    if (!(o.field in FIELD_JA) || !T[o.t]) continue;
+    const key = `${o.t}:${o.field}:${o.k}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const val = o.field === 'mob' ? T[o.t].mob : T[o.t][o.field][o.k];
+    voice.watch = voice.watch.filter((w) => w.key !== key);
+    voice.watch.push({ id, key, exam: ed.exam.id, t: o.t, field: o.field, k: o.k, val, until });
+  }
+}
+function checkVoiceFixes() {
+  if (!voice.watch || !voice.watch.length) return;
+  const now = Date.now(), T = ed.exam && ed.exam.teeth;
+  let changed = false;
+  voice.watch = voice.watch.filter((w) => {
+    if (!T || w.exam !== ed.exam.id) return false;
+    const th = T[w.t], cur = !th ? undefined : w.field === 'mob' ? th.mob : th[w.field][w.k];
+    const same = w.field === 'ppd' || w.field === 'mob' ? (cur ?? null) === (w.val ?? null) : !!cur === !!w.val;
+    if (!same) {
+      const l = voice.log.find((x) => x.id === w.id);
+      if (l) {
+        const txt = `${opLabel(w)}${FIELD_JA[w.field] ? ' ' + FIELD_JA[w.field] : ''} ${opVal(w.field, w.val)}→${th && th.missing ? '欠損' : opVal(w.field, cur)}`;
+        l.fixed = l.fixed ? `${l.fixed}／${txt}` : txt;
+        changed = true;
+      }
+      return false;
+    }
+    return w.until > now;
+  });
+  if (changed) saveVoiceLog();
 }
 const saveVoiceLog = () => DB.put('settings', { key: 'voicelog', items: voice.log }).catch(() => {});
 // 入力中の「✕ 違う」：直前の聞き取りに × を付ける（話している途中なら、その文が確定したときに付ける）。理由はあとで聞き取りの記録で選ぶ
@@ -1627,12 +1686,27 @@ function vlogCard(l) {
       <input class="fix" data-fix="${l.id}" value="${esc(l.correct)}" placeholder="本当に言った言葉（分かれば。例：右上6 近心 4）"></div>` : ''}
   </div>`;
 }
+// 聞き取りの記録の書き出し（1行＝1回の発話。患者の名前は入れない。検査の番号は同じ検査の行をまとめるためだけ）
+function exportVoiceLog() {
+  checkVoiceFixes();
+  return exportCSV(`voice-log-${stamp()}.csv`, '聞き取りの記録',
+    ['時刻', '開始位置', '聞き取った言葉', '入力した内容', '判定', '正しくは', '途中の様子', 'どう違うか',
+      'あとで直した', '話したあとの場所', 'アプリの返事', '検査の番号', '検査日', '検査の種類', 'モード', '入れ方', '端末', '設定'],
+    [...voice.log].reverse().map((l) => [l.time, l.start, l.raw, l.result, l.ok === true ? '○' : l.ok === false ? '×' : '', l.correct, l.info || '', l.ok === false ? vlogWhy(l) : '',
+      l.fixed || '', l.end || '', l.said || '', l.exam || '', l.date || '', l.kind || '', l.mode || '', l.how || '', l.dev || '', l.set || '']));
+}
+async function clearVoiceLog() {
+  const ok = await askConfirm(`聞き取りの記録（${voice.log.length}件）をすべて消しますか？\n必要なら、先に「記録を書き出す」で保存してください。`, '消す', true);
+  if (ok) { voice.log = []; voice.watch = []; await saveVoiceLog(); }
+  return ok;
+}
+const VLOG_SHOW = 300; // 画面に出すのは新しい300件まで（書き出しは全部）
 function showVoiceLog() {
   const n = voice.log.length, ngN = voice.log.filter((l) => l.ok === false).length, okN = voice.log.filter((l) => l.ok === true).length;
   openDialog(`<div class="dlg-body"><h2>聞き取りの記録（新しい順）</h2>
     <p class="hint">違っていた行だけ「× 違う」を押して、どう違ったかを選んでください（合っている行は押さなくて大丈夫です）。<span class="hl">黄色</span>はアプリが入れなかった行です。「記録を書き出す」で私に送れます。</p>
     ${n ? `<p class="vlogsum">${n}件　<b class="ok">○ ${okN}</b>　<b class="ng">× ${ngN}</b></p>` : ''}
-    <div class="vlog">${n ? voice.log.map(vlogCard).join('') : '<p class="empty">まだ記録がありません</p>'}</div>
+    <div class="vlog">${n ? voice.log.slice(0, VLOG_SHOW).map(vlogCard).join('') + (n > VLOG_SHOW ? `<p class="empty">ここには新しい${VLOG_SHOW}件を表示しています（書き出すと${n}件すべて入ります）</p>` : '') : '<p class="empty">まだ記録がありません</p>'}</div>
     <div class="dlg-actions"><button class="btn" id="vlogTest">読み上げテスト</button><div class="grow"></div><button class="btn" id="vlogClear" ${n ? '' : 'disabled'}>記録を消す</button><button class="btn" id="vlogExport">記録を書き出す</button><button class="btn primary" data-close>閉じる</button></div></div>`, true);
   const d = $('#dlg');
   const find = (id) => voice.log.find((x) => x.id === id);
@@ -1658,13 +1732,9 @@ function showVoiceLog() {
     root.querySelectorAll('[data-fix]').forEach((inp) => (inp.onchange = () => { find(inp.dataset.fix).correct = inp.value.trim(); saveVoiceLog(); }));
   };
   bind(d);
-  $('#vlogExport').onclick = () => exportCSV(`voice-log-${stamp()}.csv`, '聞き取りの記録',
-    ['時刻', '開始位置', '聞き取った言葉', '入力した内容', '判定', '正しくは', '途中の様子', 'どう違うか'],
-    voice.log.map((l) => [l.time, l.start, l.raw, l.result, l.ok === true ? '○' : l.ok === false ? '×' : '', l.correct, l.info || '', l.ok === false ? vlogWhy(l) : '']));
+  $('#vlogExport').onclick = exportVoiceLog;
   $('#vlogClear').onclick = async () => {
-    const ok = await askConfirm(`聞き取りの記録（${voice.log.length}件）をすべて消しますか？\n必要なら、先に「記録を書き出す」で保存してください。`, '消す', true);
-    if (ok) { voice.log = []; await saveVoiceLog(); }
-    showVoiceLog();
+    if (await clearVoiceLog()) showVoiceLog();
   };
   $('#vlogTest').onclick = () => { closeDialog(); showVoiceTest(); };
 }
@@ -3637,6 +3707,23 @@ function leaveSettings() {
   if (f.name === 'paperdraft') return showPaperDraft(f.id);
   showList();
 }
+function vlogSettingsInner() {
+  const n = voice.log.length, ng = voice.log.filter((l) => l.ok === false).length, fx = voice.log.filter((l) => l.fixed).length;
+  const first = n ? voice.log[n - 1].time : '';
+  return `<p>音声入力で話した内容を、患者さんをまたいで1回ずつ記録しています（新しい${VOICE_LOG_MAX}件まで）。聞き取った言葉・入った内容・あとで直した所・アプリの返事・検査の種類・入れ方・端末などが入ります。患者さんの名前は入りません。「書き出す」で表（CSV）にして送ると、聞き間違いの原因と直し方を分析できます。</p>
+    <p class="vlogsum">${n ? `${n}件（${esc(first)} から）　<b class="ng">× ${ng}</b>　あとで直した ${fx}` : 'まだ記録がありません'}</p>
+    <div class="row-tools"><button class="btn primary" id="vsExport" ${n ? '' : 'disabled'}>記録を書き出す</button><button class="btn" id="vsShow">記録を見る</button><button class="btn" id="vsClear" ${n ? '' : 'disabled'}>記録を消す</button></div>
+    <h3 class="costh">読み上げテスト</h3><p class="sub">お題を読み上げて、正しく聞き取れるかを確かめます。結果は別に記録され、テストの画面から書き出せます。</p><button class="btn" id="vtOpen">読み上げテストを開く</button>`;
+}
+function bindVlogSettings() {
+  const box = $('#vlogset');
+  if (!box) return;
+  const redo = () => { box.innerHTML = `<h2>音声入力の記録（分析用）</h2>${vlogSettingsInner()}`; bindVlogSettings(); };
+  $('#vsExport').onclick = exportVoiceLog;
+  $('#vsShow').onclick = () => { showVoiceLog(); const d = $('#dlg'); if (d) d.addEventListener('close', redo, { once: true }); };
+  $('#vsClear').onclick = async () => { if (await clearVoiceLog()) redo(); };
+  $('#vtOpen').onclick = showVoiceTest;
+}
 async function showSettings() {
   view = { name: 'settings' };
   const persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : null;
@@ -3670,7 +3757,7 @@ async function showSettings() {
         <div id="aicost" class="aicost"><p class="sub">合言葉を入れると表示されます</p></div></section>
       ${micSettingsHTML()}
       ${guideSettingsHTML()}
-      <section class="card"><h2>音声入力の読み上げテスト</h2><p>お題を読み上げて、正しく聞き取れるかを確かめます。結果は記録され、書き出して送れます。</p><button class="btn" id="vtOpen">読み上げテストを開く</button></section>
+      <section class="card" id="vlogset"><h2>音声入力の記録（分析用）</h2>${vlogSettingsInner()}</section>
       <section class="card"><h2>見本データ</h2><p>動作確認用に、架空の患者「見本 太郎」と3回分の検査を追加します。</p><button class="btn" id="demo">見本データを追加</button></section>
     </main>`;
   $('#setback').onclick = leaveSettings;
@@ -3686,7 +3773,7 @@ async function showSettings() {
     showSettings();
   }));
   $('#imp').onchange = (e) => { const f = e.target.files[0]; if (f) importBackup(f); e.target.value = ''; };
-  $('#vtOpen').onclick = showVoiceTest;
+  bindVlogSettings();
   const passSt = (p) => ($('#aipassst').textContent = p ? '合言葉は入力済みです（この端末の中だけに保存。バックアップには入りません）' : 'まだ入力されていません');
   passSt(await aiPass());
   $('#aipass').onchange = async (e) => { const pass = e.target.value.trim(); await DB.put('settings', { key: 'aiRead', pass }); e.target.value = ''; passSt(pass); loadAiCost(); };
