@@ -722,7 +722,7 @@ async function showPatient(pid, showDeleted = false) {
 
 function newExamDialog(p, prev) {
   const kind0 = settings.lastKind === 'basic' ? 'basic' : 'precise';
-  const kindOpt = (v, l, d) => `<label class="kindopt"><input type="radio" name="kind" value="${v}" ${kind0 === v ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`;
+  const kindOpt = (v, l, d) => `<label class="kindopt${kind0 === v ? ' on' : ''}"><input type="radio" name="kind" value="${v}" ${kind0 === v ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`;
   openDialog(`<form class="dlg-body" id="nf"><h2>新しい検査</h2>
     <div class="field"><span>検査の種類</span><div class="kindopts">
       ${kindOpt('precise', '精密検査', '6点法。ポケット・出血・排膿・動揺度・分岐部・プラーク')}
@@ -754,7 +754,7 @@ function newExamDialog(p, prev) {
   };
   $('#nf').querySelectorAll('[data-ex]').forEach((b) => (b.onclick = () => { $('#nf').examiner.value = b.dataset.ex; syncEx(); }));
   $('#nf').examiner.oninput = syncEx;
-  $('#nf').querySelectorAll('input[name=kind]').forEach((r) => (r.onchange = () => { syncCarry(); syncEx(); }));
+  $('#nf').querySelectorAll('input[name=kind]').forEach((r) => (r.onchange = () => { $('#nf').querySelectorAll('.kindopt').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked)); syncCarry(); syncEx(); }));
   syncCarry(); syncEx();
   $('#nf').onsubmit = async (e) => {
     e.preventDefault();
@@ -2321,7 +2321,7 @@ const SPEECH_FIX = [
   [/甲甲|甲賀|高賀|工場|こうが(?!い)/g, '口蓋側'], // 2026-11-14 の記録（「甲賀園新4」「甲甲園44」「工場MC 4」）
   [/こうがい(?:側|そく|がわ)|口蓋がわ|[口公甲高校構郊工交広向好号後][外害蓋府布付凱街](?:側|そく|即|則|速|測|足|束|息)?/g, '口蓋側'],
   [/ぜっそく|ぜつそく|舌がわ|したがわ|[舌絶接結][側速息則測足束底触]/g, '舌側'],
-  [/(?<![A-Za-z])[NM]C(?![A-Za-z])|妊娠|にんしん/g, '近心'], // 2026-11-14 の記録（「倍速NC 4」「工場MC 4」「妊娠4」）
+  [/(^|[^A-Za-z])[NM]C(?![A-Za-z])/g, '$1近心'], [/妊娠|にんしん/g, '近心'], // 2026-11-14 の記録（「倍速NC 4」「工場MC 4」「妊娠4」）。後ろ読み（?<!）は Safari 16.4 より前で読めずアプリ全体が止まるので使わない
   [/きんしん|PC|ピーシー|検診|健診|検心|けんしん|[禁近金謹筋均菌勤][親心震振身新信森慎止進鍼神]/g, '近心'], [/[遠延円炎園援演塩]後/g, '遠心 5'], [/えんしん|えいしん|エイシン|[遠延円炎園援演塩]\s*[CＣシ](?![a-zA-Z])|[遠延円炎園援演塩返変雲俺][心伸信陣進身親新震振鍼神]/g, '遠心'], [/真ん中|まんなか|ちゅうおう|[中注宙柱忠][王央応を]|(側)王/g, (m, sd) => (sd ? sd + '中央' : '中央')],
   [/禁\s*(?=遠心)/g, '近心 '], // 「禁遠心」＝近心の聞き落とし＋遠心
   [/ぷらす|\+|クラス|グラス|ブラス/g, 'プラス'], [/ぜんぶ|全部|前部/g, '全部'], [/まいなす/g, 'マイナス'], [/はいのう|排のう/g, '排膿'],
