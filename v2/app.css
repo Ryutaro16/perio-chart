@@ -355,6 +355,8 @@ dialog.closable .dlg-body > h2:first-child { padding-right: 46px; }
 .chart td.c { color: #a7b0bb; font-weight: 500; font-style: italic; }
 .chart td.s.c.p4 { background: #fdf5d6; color: #c4a46a; }
 .chart td.s.c.p6 { background: #fde6e6; color: #d39191; }
+/* 4点法の中央（順番では飛ばす。押せば入れられる）：薄い灰色。欠損の斜線と見分けるため点の模様 */
+.chart td.s.opt { background: radial-gradient(circle, #cfd5dc 0.8px, transparent 1.1px) 0 0 / 5px 5px, #eef0f3; }
 .chart td.f.on.c { background: #eef3ff; color: #93a8de; }
 .chart i.c { opacity: .35; }
 .pcrsvg polygon.on.c { fill: #d9cdfc; }

@@ -137,9 +137,18 @@ const examinerOf = (name) => (settings.examiners || []).find((e) => e.name && e.
 const defaultSpec = () => settings.orderSpec || { preset: settings.order || 'z', start: 'R', first: 'b' };
 const preciseSpecFor = (name) => { const e = examinerOf(name); return (e && e.order) || defaultSpec(); };
 const basicSpecFor = (name) => { const e = examinerOf(name); return e ? (e.order ? e.basicOrder || null : e.basicOrder || settings.basicOrder || null) : settings.basicOrder || null; };
-const seqForExam = (ex) => (isBasic(ex) ? basicSeqFrom(basicSpecFor(ex.examiner), preciseSpecFor(ex.examiner)) : buildSeq(preciseSpecFor(ex.examiner)));
-const examSites = (ex) => (isBasic(ex) ? ['x'] : SITES);
-const kindName = (ex) => (isBasic(ex) ? '基本検査' : '精密検査');
+// 4点法（精密検査で ex.pts === 4）：頬側・舌側の近心と遠心だけを測る。中央（bc・lc）は順番では飛ばし（seq の opt）、押せば入れられる。
+// 集計・前回比は4点だけで数える。今までの精密検査（pts なし）は6点法
+const is4 = (ex) => !!ex && !isBasic(ex) && ex.pts === 4;
+const SITES4 = ['bd', 'bm', 'ld', 'lm'];
+const isCenter = (k) => k === 'bc' || k === 'lc';
+const seqForExam = (ex) => (isBasic(ex) ? basicSeqFrom(basicSpecFor(ex.examiner), preciseSpecFor(ex.examiner))
+  : is4(ex) ? buildSeq(preciseSpecFor(ex.examiner)).map((s) => (isCenter(s.k) ? { ...s, opt: true } : s)) : buildSeq(preciseSpecFor(ex.examiner)));
+const examSites = (ex) => (isBasic(ex) ? ['x'] : is4(ex) ? SITES4 : SITES); // 数える部位
+const storedSites = (ex) => (isBasic(ex) ? ['x'] : SITES); // 値を持てる部位（4点法でも中央は入れられる）
+// 集計で数える部位（歯ごと）。4点法は近心・遠心＋数字か出血を入れた中央（2026-12-12 利用者の指定）
+const countSites = (ex, th) => (is4(ex) ? [...SITES4, ...['bc', 'lc'].filter((k) => th.ppd[k] != null || th.bop[k])] : examSites(ex));
+const kindName = (ex) => (isBasic(ex) ? '基本検査' : is4(ex) ? '精密検査（4点法）' : '精密検査');
 
 
 /* ================= データベース（IndexedDB） ================= */
@@ -185,7 +194,8 @@ const saveSettings = () => DB.put('settings', settings);
 
 /* ================= 検査データ ================= */
 const blankTooth = () => ({ missing: false, mob: null, ppd: {}, bop: {}, pus: {}, pl: {}, fur: {} });
-function newExam(patientId, date, examiner, prev, carryOver = false, kind = 'precise') {
+function newExam(patientId, date, examiner, prev, carryOver = false, kind = 'precise', pts = 6) {
+  const four = kind !== 'basic' && pts === 4;
   const teeth = {};
   if (prev && isBasic(prev) !== (kind === 'basic')) carryOver = false; // 種類が違う検査からは値を写さない（欠損歯だけ）
   const carry = { ppd: {}, bop: {}, pus: {}, mob: {}, fur: {}, pl: {} };
@@ -197,7 +207,8 @@ function newExam(patientId, date, examiner, prev, carryOver = false, kind = 'pre
     if (!carryOver) continue;
     // 前回の値を写し、「引き継ぎ（未確定）」の印を付ける
     const th = teeth[t];
-    for (const k of examSites(prev)) {
+    for (const k of storedSites(prev)) {
+      if (four && !is4(prev) && isCenter(k)) continue; // 6点法から4点法へは、中央を写さない
       if (pt.ppd[k] != null) { th.ppd[k] = pt.ppd[k]; carry.ppd[ck(t, k)] = true; }
       if (pt.bop[k]) { th.bop[k] = true; carry.bop[ck(t, k)] = true; }
       if (pt.pus[k]) { th.pus[k] = true; carry.pus[ck(t, k)] = true; }
@@ -207,7 +218,7 @@ function newExam(patientId, date, examiner, prev, carryOver = false, kind = 'pre
     for (const f of PL) if (pt.pl[f]) { th.pl[f] = true; carry.pl[ck(t, f)] = true; }
   }
   return {
-    id: uid(), patientId, date, examiner, note: '', teeth, ...(kind === 'basic' ? { kind: 'basic' } : {}), pcrNone: false, carry, carriedFrom: carryOver && prev ? prev.date : null,
+    id: uid(), patientId, date, examiner, note: '', teeth, ...(kind === 'basic' ? { kind: 'basic' } : {}), ...(four ? { pts: 4 } : {}), pcrNone: false, carry, carriedFrom: carryOver && prev ? prev.date : null,
     createdAt: Date.now(), updatedAt: Date.now(), deletedAt: null,
   };
 }
@@ -229,12 +240,13 @@ const plaqueNone = (ex) => (ex.pcrNone !== undefined ? ex.pcrNone : !!ex.pcrDone
 const hasPlaque = (ex) => ALL.some((t) => Object.values(ex.teeth[t].pl).some(Boolean));
 
 function calcStats(ex) {
-  let present = 0, sites = 0, sum = 0, ge4 = 0, ge6 = 0, bop = 0, pl = 0, furT = 0, bopAny = 0;
-  const ks = examSites(ex);
+  let present = 0, sites = 0, sum = 0, ge4 = 0, ge6 = 0, bop = 0, pl = 0, furT = 0, bopAny = 0, denom = 0;
   for (const t of ALL) {
     const th = ex.teeth[t];
     if (th.missing) continue;
     present++;
+    const ks = countSites(ex, th);
+    denom += ks.length;
     for (const k of ks) {
       const v = th.ppd[k];
       if (v == null) continue;
@@ -247,13 +259,13 @@ function calcStats(ex) {
     if (Object.values(th.fur || {}).some((v) => v > 0)) furT++;
   }
   return {
-    present, sites, basic: isBasic(ex), perTooth: ks.length,
+    present, sites, basic: isBasic(ex), perTooth: examSites(ex).length, denom,
     mean: sites ? sum / sites : null,
     ge4pct: sites ? (ge4 / sites) * 100 : null,
     ge6: sites ? ge6 : null,
     // BOP％ ＝ 出血部位 ÷（現在歯数×6）。ポケットも出血も未入力なら未検査（—）
     // 紙から取り込んだ検査は出血を取り込んでいないので、記録なし（—）
-    boppct: ex.source !== 'paper' && present && (sites || bopAny) ? (bopAny / (present * ks.length)) * 100 : null,
+    boppct: ex.source !== 'paper' && present && (sites || bopAny) ? (bopAny / denom) * 100 : null,
     // プラークが1面でもあれば計算。0面のときは「付着なし」を押した場合だけ0%、それ以外は未検査（—）
     pcr: present && (pl > 0 || plaqueNone(ex)) ? (pl / (present * 4)) * 100 : null,
     furT: ex.kind === 'basic' ? null : furT, // 基本検査は分岐部を測らない
@@ -262,7 +274,7 @@ function calcStats(ex) {
 function statsHTML(s) {
   const u = s.basic ? '歯' : '部位'; // 基本検査は1歯1点なので「歯」で数える
   return `<span>現在歯数 <b>${s.present}</b></span>
-    <span>${s.basic ? '測定した歯' : '測定部位'} <b>${s.sites}</b> / ${s.present * s.perTooth}</span>
+    <span>${s.basic ? '測定した歯' : '測定部位'} <b>${s.sites}</b> / ${s.denom ?? s.present * s.perTooth}</span>
     <span>平均PPD <b>${s.mean == null ? '—' : s.mean.toFixed(1)}</b>${s.mean == null ? '' : 'mm'}</span>
     <span>4mm以上 <b>${fmtPct(s.ge4pct)}</b></span>
     <span>6mm以上 <b>${s.ge6 == null ? '—' : s.ge6}</b>${u}</span>
@@ -290,7 +302,7 @@ function diffCounts(ex, prev) {
   for (const t of ALL) {
     const th = ex.teeth[t], pt = prev.teeth[t];
     if (th.missing || !pt || pt.missing) continue;
-    for (const k of examSites(ex)) {
+    for (const k of storedSites(ex)) { // 4点法の中央は、前回と今回の両方に値があるときだけ比べる
       if (th.ppd[k] == null || pt.ppd[k] == null) continue;
       const d = th.ppd[k] - pt.ppd[k];
       if (d >= DIFF_MIN) worse++; else if (d <= -DIFF_MIN) better++;
@@ -331,6 +343,7 @@ function chartHTML(exam, o = {}) {
     } else if (o.cursor && o.cursor.t === t && o.cursor.k === k) c.push('cur');
     if (o.ctx && quad(t) === o.ctx.q && k[0] === o.ctx.side) c.push('ctxrow');
     if (carried('ppd', t, k)) c.push('c');
+    if (!o.print && is4(exam) && isCenter(k) && v == null) c.push('opt'); // 4点法の中央（飛ばす。押せば入れられる）
     const dot = (type) => (th[type][k] ? `<i class="${type}${carried(type, t, k) ? ' c' : ''}"></i>` : '');
     // 前回との差（DIFF_MIN mm以上変わった部位だけ）。深くなった＝悪化、浅くなった＝改善
     let dif = '';
@@ -571,7 +584,7 @@ function historyCardHTML(e, prev) {
   const mid = s.sites ? s.ge4pct - ge6pct : null;
   const dc = diffCounts(e, prev);
   return `<section class="hcard">
-    <div class="hhead"><b>${fmtDate(e.date)}</b>${isBasic(e) ? '<span class="kindtag">基本検査</span>' : ''}${e.examiner ? `<span class="sub">検査者：${esc(e.examiner)}</span>` : ''}
+    <div class="hhead"><b>${fmtDate(e.date)}</b>${isBasic(e) ? '<span class="kindtag">基本検査</span>' : is4(e) ? '<span class="kindtag">4点法</span>' : ''}${e.examiner ? `<span class="sub">検査者：${esc(e.examiner)}</span>` : ''}
       ${!prev ? '<span class="sub">初回の検査</span>' : dc.other ? `<span class="sub">前回 ${fmtDate(prev.date)} は${kindName(prev)}（測り方が違うので差は出しません）</span>` : `<span class="sub">前回 ${fmtDate(prev.date)} との差：<i class="dif dn">−</i>改善 ${dc.better}${isBasic(e) ? '歯' : '部位'}　<i class="dif up">+</i>悪化 ${dc.worse}${isBasic(e) ? '歯' : '部位'}</span>`}
       <div class="grow"></div><button class="btn" data-open="${esc(e.id)}">開く</button><button class="btn" data-print="${esc(e.id)}">印刷</button></div>
     <div class="hchart" data-hx="${e.id}">${chartHTML(e, { prev, mini: true })}</div><p class="sub hzoomhint">チャートを押すと、大きくして見られます（指で拡大）</p>
@@ -722,11 +735,16 @@ async function showPatient(pid, showDeleted = false) {
 
 function newExamDialog(p, prev) {
   const kind0 = settings.lastKind === 'basic' ? 'basic' : 'precise';
+  const pts0 = settings.lastPts === 6 ? 6 : 4; // 前回選んだ測り方（最初は4点法）
+  const ptsOpt = (v, l, d) => `<label class="kindopt${pts0 === v ? ' on' : ''}"><input type="radio" name="pts" value="${v}" ${pts0 === v ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`;
   const kindOpt = (v, l, d) => `<label class="kindopt${kind0 === v ? ' on' : ''}"><input type="radio" name="kind" value="${v}" ${kind0 === v ? 'checked' : ''}><span><b>${l}</b><small>${d}</small></span></label>`;
   openDialog(`<form class="dlg-body" id="nf"><h2>新しい検査</h2>
     <div class="field"><span>検査の種類</span><div class="kindopts">
-      ${kindOpt('precise', '精密検査', '6点法。ポケット・出血・排膿・動揺度・分岐部・プラーク')}
+      ${kindOpt('precise', '精密検査', 'ポケット・出血・排膿・動揺度・分岐部・プラーク')}
       ${kindOpt('basic', '基本検査', '1歯1点（いちばん深い所）。ポケット・出血・排膿・動揺度')}</div></div>
+    <div class="field" id="ptsfield"><span>測り方（精密検査）</span><div class="kindopts">
+      ${ptsOpt(4, '4点法', '頬側・舌側の近心と遠心。中央は飛ばします（深い所は中央のマスを押せば入れられます）')}
+      ${ptsOpt(6, '6点法', '近心・中央・遠心をすべて測ります')}</div></div>
     <label class="field"><span>検査日</span><input type="date" name="date" value="${today()}" required></label>
     <div class="field"><span>検査者</span>
       ${(settings.examiners || []).length ? `<div class="exchips">${settings.examiners.map((x) => `<button type="button" class="exchip" data-ex="${esc(x.name)}">${esc(x.name)}</button>`).join('')}</div>` : ''}
@@ -754,14 +772,17 @@ function newExamDialog(p, prev) {
   };
   $('#nf').querySelectorAll('[data-ex]').forEach((b) => (b.onclick = () => { $('#nf').examiner.value = b.dataset.ex; syncEx(); }));
   $('#nf').examiner.oninput = syncEx;
-  $('#nf').querySelectorAll('input[name=kind]').forEach((r) => (r.onchange = () => { $('#nf').querySelectorAll('.kindopt').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked)); syncCarry(); syncEx(); }));
-  syncCarry(); syncEx();
+  const syncPts = () => { $('#ptsfield').hidden = $('#nf').kind.value === 'basic'; };
+  $('#nf').querySelectorAll('input[name=kind], input[name=pts]').forEach((r) => (r.onchange = () => { $('#nf').querySelectorAll('.kindopt').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked)); syncCarry(); syncEx(); syncPts(); }));
+  syncCarry(); syncEx(); syncPts();
   $('#nf').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const kind = f.get('kind') === 'basic' ? 'basic' : 'precise';
-    const ex = newExam(p.id, f.get('date') || today(), (f.get('examiner') || '').trim(), prev, f.get('carry') === 'on', kind);
+    const pts = f.get('pts') === '6' ? 6 : 4;
+    const ex = newExam(p.id, f.get('date') || today(), (f.get('examiner') || '').trim(), prev, f.get('carry') === 'on', kind, pts);
     settings.lastKind = kind;
+    if (kind !== 'basic') settings.lastPts = pts;
     settings.lastExaminer = ex.examiner;
     await saveSettings();
     await DB.put('exams', ex);
@@ -784,7 +805,7 @@ const MODES = [['ppd', 'ポケット'], ['bop', '出血'], ['mob', '動揺度'],
 const edModes = () => (isBasic(ed.exam) ? MODES.filter(([m]) => ['ppd', 'bop', 'mob'].includes(m)) : MODES);
 
 function nextOpen(list, i, dir, toothOf) {
-  for (let j = i + dir; j >= 0 && j < list.length; j += dir) if (!ed.exam.teeth[toothOf(list[j])].missing) return j;
+  for (let j = i + dir; j >= 0 && j < list.length; j += dir) if (!ed.exam.teeth[toothOf(list[j])].missing && !list[j].opt) return j; // 4点法の中央（opt）は飛ばす
   return i;
 }
 const stepPPD = (dir) => nextOpen(ed.seq, ed.cur, dir, (s) => s.t);
@@ -792,11 +813,11 @@ const stepMob = (dir) => nextOpen(MOB_SEQ, ed.mob, dir, (t) => t);
 const stepFur = (dir) => nextOpen(FURC_SEQ, ed.fur, dir, (s) => s.t);
 function firstEmpty(list, toothOf, isEmpty) {
   const T = ed.exam.teeth;
-  let i = list.findIndex((x) => !T[toothOf(x)].missing && isEmpty(x));
-  if (i < 0) i = list.findIndex((x) => !T[toothOf(x)].missing);
+  let i = list.findIndex((x) => !T[toothOf(x)].missing && !x.opt && isEmpty(x));
+  if (i < 0) i = list.findIndex((x) => !T[toothOf(x)].missing && !x.opt);
   return Math.max(i, 0);
 }
-const ppdComplete = () => ed.seq.every((s) => ed.exam.teeth[s.t].missing || (ed.exam.teeth[s.t].ppd[s.k] != null && !isCarried(ed.exam, 'ppd', s.t, s.k)));
+const ppdComplete = () => ed.seq.every((s) => s.opt || ed.exam.teeth[s.t].missing || (ed.exam.teeth[s.t].ppd[s.k] != null && !isCarried(ed.exam, 'ppd', s.t, s.k)));
 
 async function openEditor(examId) {
   const exam = await DB.get('exams', examId);
@@ -810,13 +831,13 @@ async function openEditor(examId) {
   ed.mob = firstEmpty(MOB_SEQ, (t) => t, (t) => exam.teeth[t].mob == null);
   ed.fur = firstEmpty(FURC_SEQ, (s) => s.t, (s) => exam.teeth[s.t].fur[s.f] == null);
   // 音声の入れ方：ほぼ入力済み（9割以上）の検査は「飛び飛び」、空に近い検査は「順に」
-  const liveSites = ed.seq.filter((s) => !exam.teeth[s.t].missing);
+  const liveSites = ed.seq.filter((s) => !s.opt && !exam.teeth[s.t].missing);
   ed.jumpPick = null;
   ed.jumpAuto = !isBasic(exam) && liveSites.length > 0 && liveSites.filter((s) => exam.teeth[s.t].ppd[s.k] != null).length / liveSites.length >= 0.9;
   app().innerHTML = `<div class="editor">
     <header class="bar">
       <button class="btn ghost" id="back">‹ ${esc(patient.name)} 様</button>
-      ${isBasic(exam) ? '<span class="kindtag">基本検査</span>' : ''}
+      ${isBasic(exam) ? '<span class="kindtag">基本検査</span>' : is4(exam) ? '<span class="kindtag">4点法</span>' : ''}
       <label class="mini"><span class="lt">検査日</span> <input type="date" id="exdate" value="${esc(exam.date)}"></label>
       <label class="mini"><span class="lt">検査者</span> <input id="exby" value="${esc(exam.examiner || '')}" autocomplete="off" list="exlist" placeholder="検査者"></label>
       <datalist id="exlist">${(settings.examiners || []).map((x) => `<option value="${esc(x.name)}">`).join('')}</datalist>
@@ -894,7 +915,7 @@ async function finishCheck(ex) {
       const m = b.dataset.gap;
       if (m === 'by') { $('#exby').focus(); return; }
       if (m === 'carry') { // 引き継いだまま確定していない値：ポケットにあればその部位へ、なければその値のある入力へ
-        const i = ed.seq.findIndex((st) => !T[st.t].missing && isCarried(ex, 'ppd', st.t, st.k));
+        const i = ed.seq.findIndex((st) => !st.opt && !T[st.t].missing && isCarried(ex, 'ppd', st.t, st.k));
         if (i >= 0) { ed.mode = 'ppd'; ed.cur = i; } else {
           const ty = CARRY_TYPES.find((x) => carriedCount(ex, [x]));
           ed.mode = { bop: 'bop', pus: 'ppd', mob: 'mob', fur: 'fur', pl: 'pcr' }[ty] || 'ppd';
@@ -904,7 +925,7 @@ async function finishCheck(ex) {
         return;
       }
       ed.mode = m;
-      if (m === 'ppd') { const i = ed.seq.findIndex((st) => !T[st.t].missing && T[st.t].ppd[st.k] == null); if (i >= 0) ed.cur = i; }
+      if (m === 'ppd') { const i = ed.seq.findIndex((st) => !st.opt && !T[st.t].missing && T[st.t].ppd[st.k] == null); if (i >= 0) ed.cur = i; }
       refresh();
     }));
   });
@@ -1133,7 +1154,7 @@ function padHTML() {
   if (ed.mode === 'ppd') {
     const c = ed.seq[ed.cur], th = T[c.t];
     body = `<div class="pad-status">${flashHTML()}${ppdComplete() ? `<span class="ok">✓ ${isBasic(ed.exam) ? '全部の歯' : '全部位'}入力済み</span>` : ''}<span>入力中：<strong>${siteName(c.t, c.k)}</strong></span>
-        <span class="tip">${isBasic(ed.exam) ? '基本検査：歯ごとに、いちばん深い所の値を1つ入れます。' : ''}出血があるときは「出血」→ 数字 の順に押します</span></div>
+        <span class="tip">${isBasic(ed.exam) ? '基本検査：歯ごとに、いちばん深い所の値を1つ入れます。' : is4(ed.exam) ? '4点法：近心・遠心だけ。中央は飛ばします（押せば入れられます）。' : ''}出血があるときは「出血」→ 数字 の順に押します</span></div>
       <div class="keys n12">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `<button class="key${n >= 6 ? ' hi6' : n >= 4 ? ' hi4' : ''}${th.ppd[c.k] === n ? ' sel' : ''}" data-num="${n}">${n}</button>`).join('')}</div>
       <div class="keys tools7">
         <button class="tool bopt${th.bop[c.k] ? ' on' : ''}" data-act="bop">● 出血</button>
@@ -1142,7 +1163,7 @@ function padHTML() {
         ${fillGroup(ed.bulkVal, 1, 12)}
       </div>`;
   } else if (ed.mode === 'bop') {
-    const n = ALL.reduce((a, t) => a + (T[t].missing ? 0 : examSites(ed.exam).filter((k) => T[t].bop[k]).length), 0);
+    const n = ALL.reduce((a, t) => a + (T[t].missing ? 0 : countSites(ed.exam, T[t]).filter((k) => T[t].bop[k]).length), 0);
     const voiceBop = voice.on && voice.mode === 'bop' && voice.ctx;
     body = `<div class="pad-status">${flashHTML()}${voiceBop
       ? `<span>いま出血 <strong>${n}</strong>${unitOf(ed.exam)}。下の地図を押すと、声で入れる列を切り替えられます</span>`
@@ -1233,7 +1254,7 @@ function fillEmptyPPD() {
   const T = ed.exam.teeth, filled = [];
   for (const s of ed.seq) {
     const th = T[s.t];
-    if (!th.missing && th.ppd[s.k] == null) { th.ppd[s.k] = ed.bulkVal; filled.push(s); }
+    if (!s.opt && !th.missing && th.ppd[s.k] == null) { th.ppd[s.k] = ed.bulkVal; filled.push(s); }
   }
   if (!filled.length) { ed.flash = '空欄はありません'; return; }
   ed.undo = { kind: 'ppd', filled };
@@ -1315,7 +1336,7 @@ function onPadTap(e) {
     }
     if (act !== 'bopclear') return;
     const before = ALL.map((t) => [t, { ...T[t].bop }]);
-    for (const t of ALL) { T[t].bop = {}; for (const k of examSites(ed.exam)) unCarry(ed.exam, 'bop', t, k); }
+    for (const t of ALL) { T[t].bop = {}; for (const k of storedSites(ed.exam)) unCarry(ed.exam, 'bop', t, k); }
     ed.undo = { kind: 'bopclear', before };
     ed.flash = '出血の記録をすべて消しました';
     return touch();
@@ -1372,7 +1393,9 @@ function onChartTap(e) {
   const cell = e.target.closest('[data-k]');
   if (cell) {
     const t = Number(cell.dataset.t), k = cell.dataset.k;
-    if (ed.mode === 'bop') { tapFlag('bop', t, k, T[t].bop); return touch(); }
+    if (ed.mode === 'bop') {
+      tapFlag('bop', t, k, T[t].bop); return touch();
+    }
     // 押して選んだ歯は、声の「近心 4」「4 4 4」の行き先になる（飛び飛びモードでも数字だけで入る）
     voice.lastSite = null; voice.specTooth = { t, side: k[0], at: Date.now(), kind: 'tap' }; voice.pendingSpec = null; voice.toothSel = null;
     ed.mode = 'ppd';
@@ -1565,7 +1588,7 @@ function addVoiceLog(text, startIdx, ops, said) {
   voice.diag = null; voice.cutReason = ''; voice.pend = '';
   const e = ed.seq[ed.cur], sel = voice.toothSel, id = uid();
   voice.log.unshift({ id, time: new Date().toLocaleString('ja-JP'), start: s ? siteName(s.t, s.k) : '', raw: text, result: voice.lastResult || '', ok: voice.ngNext ? false : null, correct: '', info,
-    exam: String(ex.id || '').replace(/-/g, '').slice(0, 6), date: ex.date || '', kind: isBasic(ex) ? '基本' : '精密', mode: voice.mode === 'bop' ? '出血' : 'ポケット',
+    exam: String(ex.id || '').replace(/-/g, '').slice(0, 6), date: ex.date || '', kind: isBasic(ex) ? '基本' : is4(ex) ? '精密4点' : '精密', mode: voice.mode === 'bop' ? '出血' : 'ポケット',
     how: voice.mode === 'bop' || isBasic(ex) ? '' : isJump() ? '飛び飛び' : '順に',
     end: sel ? `${toothName(sel.t)}${sel.side ? ' ' + sideName(sel.t, sel.side) : ''}（歯だけ選択）` : e ? siteName(e.t, e.k) : '',
     said: guideSaid(said), dev: `${deviceName()}・${innerWidth > innerHeight ? '横' : '縦'}`,
@@ -2470,6 +2493,7 @@ function handleBopSpeech(raw, provisional, dry) {
     if (!teeth.length) { done.push('歯の番号が聞き取れませんでした。入力していません'); return; }
     voice.bopTooth = teeth[teeth.length - 1];
     const hit = [];
+    if (is4(ed.exam) && poss.length === 3) poss = ['d', 'm']; // 4点法の「全部」は近心・遠心（中央は「中央」と言えば付く）
     for (const t of teeth) for (const pos of poss) { set(t, ctx.side + pos, 'bop', true); hit.push({ t, k: ctx.side + pos }); }
     // 同じ歯に続けて付けた部位（「7 遠心 近心」）は、まとめて「直前の分」にする
     last = posSeen && last.length && teeth.length === 1 && last.every((x) => x.t === teeth[0]) ? [...last, ...hit] : hit;
@@ -3094,7 +3118,7 @@ function printHTML(p, ex) {
     <div class="pr-stats">${statsHTML(calcStats(ex))}</div>
     <div class="pr-legend"><span><i class="lg bop"></i>出血（BOP）</span><span><i class="lg pus"></i>排膿</span>
       <span><i class="lg p4"></i>PPD 4〜5mm</span><span><i class="lg p6"></i>PPD 6mm以上</span>
-      ${isBasic(ex) ? '<span>ポケットは1歯1点（いちばん深い所）</span>' : '<span><i class="lg fu"></i>根分岐部病変（Lindhe分類 Ⅰ〜Ⅲ度）</span><span><i class="lg pl"></i>プラーク付着</span>'}
+      ${isBasic(ex) ? '<span>ポケットは1歯1点（いちばん深い所）</span>' : `${is4(ex) ? '<span>4点法（中央は深い所だけ）</span>' : ''}<span><i class="lg fu"></i>根分岐部病変（Lindhe分類 Ⅰ〜Ⅲ度）</span><span><i class="lg pl"></i>プラーク付着</span>`}
       <span>動揺度 0〜3</span><span>斜線：欠損歯</span></div>`;
 }
 function setPage(orientation) {
@@ -4354,9 +4378,9 @@ function paperCycleStatus(t) {
 }
 
 // ---- 登録：下書き → 患者・検査 ----
-// 紙の2点（遠心・近心）をアプリの6点に入れる。中央は2点の小さい方（2026-10-13 利用者の指定）
+// 紙の2点（遠心・近心）を4点法の検査として入れる。中央は紙の真ん中に書いてあるときだけ（2026-12-11 利用者の指定。以前は2点の小さい方を入れていた）
 function paperToExam(x, patientId) {
-  const ex = newExam(patientId, x.date, '', null);
+  const ex = newExam(patientId, x.date, '', null, false, 'precise', 4);
   for (const t of ALL) {
     const p = x.teeth[t], th = ex.teeth[t];
     if (!p || p.st !== 'ok') { th.missing = true; continue; }
@@ -4366,9 +4390,7 @@ function paperToExam(x, patientId) {
       const [dist, mes] = isPtRight(t) ? [a, b] : [b, a]; // 紙で左側の歯（患者の右）は左が遠心
       if (dist != null) th.ppd[side + 'd'] = dist;
       if (mes != null) th.ppd[side + 'm'] = mes;
-      // 中央：真ん中に書いてあればその値。なければ2点の小さい方
-      const c = mid != null ? mid : dist != null && mes != null ? Math.min(dist, mes) : dist ?? mes;
-      if (c != null) th.ppd[side + 'c'] = c;
+      if (mid != null) th.ppd[side + 'c'] = mid; // 中央：真ん中に書いてあればその値。なければ空欄
     }
   }
   ex.note = `紙のチャートから取り込み（${x.dateText || x.date}）`;
@@ -4392,7 +4414,7 @@ async function paperRegister() {
   const msg = `${p ? `${p.name} 様（No.${d.chartNo}）` : `新しい患者「No.${d.chartNo}」`}に、検査を${ok.length}回分登録します。\n`
     + plan.map((r) => `・${r.i + 1}回目 ${r.x.date ? fmtDate(r.x.date) : '日付なし'}${r.why ? `：登録しない（${r.why}）` : ''}`).join('\n')
     + (uns ? `\n\n⚠ 黄色（自信がない所）が${uns}か所残っています。紙と見比べましたか？` : '')
-    + '\n\n中央の値は、紙の真ん中に書いてあればその値、なければ2点（遠心・近心）の小さい方を入れます。出血（赤丸）は取り込みません。';
+    + '\n\n4点法の検査として登録します。中央は、紙の真ん中に書いてあるときだけ入れます。出血（赤丸）は取り込みません。';
   if (!(await askConfirm(msg, '登録する'))) return;
   if (!p) {
     p = { id: uid(), chartNo: d.chartNo, name: `No.${d.chartNo}`, kana: '', birth: '', note: '紙のチャートから取り込み（氏名は未入力）', createdAt: Date.now(), updatedAt: Date.now() };
