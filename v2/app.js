@@ -799,8 +799,8 @@ const ed = {
   bulkVal: 3, // 「空欄を全部◯に」の数字（開くたびに3から）
   mobBulk: 0, // 動揺度の一括入力の数字（開くたびに0から）
 };
-const PL_RANGES = [['all', '全顎'], ['1', '右上'], ['2', '左上'], ['3', '左下'], ['4', '右下']];
-const PL_FACES = [['m', '近心'], ['d', '遠心'], ['b', '頬側'], ['l', '舌側・口蓋側']];
+const PL_RANGES = [['all', '全顎'], ['U', '上顎'], ['L', '下顎'], ['1', '右上'], ['2', '左上'], ['3', '左下'], ['4', '右下']];
+const PL_FACES = [['m', '近心'], ['d', '遠心'], ['b', '頬側'], ['l', '舌側']]; // 舌側は上顎では口蓋側
 const MODES = [['ppd', 'ポケット'], ['bop', '出血'], ['mob', '動揺度'], ['fur', '分岐部'], ['pcr', 'プラーク']];
 const edModes = () => (isBasic(ed.exam) ? MODES.filter(([m]) => ['ppd', 'bop', 'mob'].includes(m)) : MODES);
 
@@ -1186,30 +1186,29 @@ function padHTML() {
         <div class="keys tools">${nav()}</div>`;
     }
   } else if (ed.mode === 'pcr') {
-    const canApply = ed.plFaces.size > 0;
-    body = `<div class="pad-status">${flashHTML()}<span>まとめて：<strong>範囲と面を選んで「付ける」</strong></span>
-        <span class="tip">1か所ずつはチャートの三角をタップ。歯番号をタップでその歯の4面を切り替え</span></div>
-      <div class="bulk top"><span class="blab">範囲</span><div class="keys n7">
-        ${rangeBtn('1')}${rangeBtn('2')}${rangeBtn('all')}<span></span><span></span>
-        ${hasPlaque(ed.exam) ? '<span></span>' : `<button class="tool${plaqueNone(ed.exam) ? ' on' : ''}" data-act="pcrnone">${plaqueNone(ed.exam) ? '✓ 付着なし（PCR 0%）' : '付着なし（PCR 0%）'}</button>`}
+    // まとめて：① 面を選ぶ → ② 範囲を押すと、その範囲に付く（全部付いていれば外れる）。2026-12-12 利用者の選択（案2-B）
+    const fb = (v, l, area) => `<button class="tool${faceOn(v) ? ' on' : ''}" data-face="${v}" style="grid-area:${area}">${l}</button>`;
+    const rb = (v, area) => `<button class="tool rng" data-range="${v}" style="grid-area:${area}">${PL_RANGES.find(([k]) => k === v)[1]}</button>`;
+    body = `<div class="pad-status">${flashHTML()}<span>まとめて：<strong>① 面を選ぶ → ② 範囲を押すと付く</strong></span>
+        <span class="tip">もう全部付いている範囲は、押すと外れます。1か所ずつはチャートの三角をタップ。歯番号をタップでその歯の4面を切り替え</span></div>
+      <div class="plgrid">
+        <span class="blab" style="grid-area:lf">①面</span>
+        ${fb('md', '近遠心', 'md')}${fb('b', '頬側', 'b')}${fb('l', '舌側', 'l')}${fb('m', '近心', 'm')}${fb('d', '遠心', 'd')}
+        <span class="blab" style="grid-area:lr">②範囲</span>
+        ${rb('1', 'ru')}${rb('2', 'lu')}${rb('U', 'u')}${rb('4', 'rl')}${rb('3', 'll')}${rb('L', 'dd')}${rb('all', 'al')}
+      </div>
+      <div class="plfoot">
+        ${hasPlaque(ed.exam) ? '' : `<button class="tool${plaqueNone(ed.exam) ? ' on' : ''}" data-act="pcrnone">${plaqueNone(ed.exam) ? '✓ 付着なし（PCR 0%）' : '付着なし（PCR 0%）'}</button>`}
         <button class="tool" data-act="pcrclear">すべて消す</button>
-        ${rangeBtn('4')}${rangeBtn('3')}
-      </div></div>
-      <div class="bulk"><span class="blab">面</span><div class="keys n7">
-        ${PL_FACES.map(([v, l]) => `<button class="tool${ed.plFaces.has(v) ? ' on' : ''}" data-face="${v}">${l}</button>`).join('')}
-        <button class="tool apply" data-act="plon" ${canApply ? '' : 'disabled'}>付ける</button>
-        <button class="tool" data-act="ploff" ${canApply ? '' : 'disabled'}>外す</button>
-        <button class="tool" data-act="plfaces">面の選択を解除</button>
-      </div></div>`;
+      </div>`;
   }
   return tabs + body;
 }
 
 // プラークの範囲ボタン（歯列の位置どおり：上段 右上・左上・全顎、下段 右下・左下）
-function rangeBtn(v) {
-  const l = PL_RANGES.find(([k]) => k === v)[1];
-  return `<button class="tool${ed.plRange === v ? ' on' : ''}" data-range="${v}">${l}</button>`;
-}
+// 面のボタンの「選んでいる」表示。近遠心は近心と遠心の両方を選んでいるとき
+const faceOn = (v) => (v === 'md' ? ed.plFaces.has('m') && ed.plFaces.has('d') : ed.plFaces.has(v));
+const plTeeth = (r) => ALL.filter((t) => r === 'all' || (r === 'U' ? isUpper(t) : r === 'L' ? !isUpper(t) : String(quad(t)) === r));
 // 引き継ぎ中の印（出血・排膿・プラーク）は、1回目のタップで「確定」、2回目から付け外し
 function tapFlag(type, t, k, holder) {
   if (isCarried(ed.exam, type, t, k)) unCarry(ed.exam, type, t, k);
@@ -1260,9 +1259,11 @@ function fillEmptyPPD() {
   ed.undo = { kind: 'ppd', filled };
   ed.flash = `空欄 ${filled.length}${unitOf(ed.exam)}に${ed.bulkVal}を入れました。深い所をタップして直してください`;
 }
+// on が null なら：選んだ面がその範囲に全部付いて（確定して）いれば外し、そうでなければ付ける
 function applyPlaque(on) {
   const T = ed.exam.teeth;
-  const teeth = ALL.filter((t) => !T[t].missing && (ed.plRange === 'all' || String(quad(t)) === ed.plRange));
+  const teeth = plTeeth(ed.plRange).filter((t) => !T[t].missing);
+  if (on == null) on = !teeth.every((t) => [...ed.plFaces].every((f) => T[t].pl[f] && !isCarried(ed.exam, 'pl', t, f)));
   const before = teeth.map((t) => [t, { ...T[t].pl }]);
   const carryPl = { ...((ed.exam.carry || {}).pl || {}) };
   for (const t of teeth) for (const f of ed.plFaces) { T[t].pl[f] = on; unCarry(ed.exam, 'pl', t, f); }
@@ -1363,10 +1364,17 @@ function onPadTap(e) {
     return touch();
   }
   if (ed.mode === 'pcr') {
-    if (b.dataset.range) { ed.plRange = b.dataset.range; return refresh(); }
-    if (b.dataset.face) { const f = b.dataset.face; if (ed.plFaces.has(f)) ed.plFaces.delete(f); else ed.plFaces.add(f); return refresh(); }
-    if (act === 'plfaces') { ed.plFaces.clear(); return refresh(); }
-    if (act === 'plon' || act === 'ploff') applyPlaque(act === 'plon');
+    if (b.dataset.face) {
+      const f = b.dataset.face;
+      if (f === 'md') { const on = faceOn('md'); for (const x of ['m', 'd']) if (on) ed.plFaces.delete(x); else ed.plFaces.add(x); }
+      else if (ed.plFaces.has(f)) ed.plFaces.delete(f); else ed.plFaces.add(f);
+      return refresh();
+    }
+    if (b.dataset.range) {
+      if (!ed.plFaces.size) { ed.flash = '先に ①面 を選んでください'; return refresh(); }
+      ed.plRange = b.dataset.range;
+      applyPlaque(null);
+    }
     else if (act === 'pcrnone') ed.exam.pcrNone = !plaqueNone(ed.exam);
     else if (act === 'pcrclear') {
       ed.undo = { kind: 'pl', before: ALL.map((t) => [t, { ...T[t].pl }]), pcrNone: plaqueNone(ed.exam), carryPl: { ...((ed.exam.carry || {}).pl || {}) } };
