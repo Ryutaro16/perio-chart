@@ -937,7 +937,7 @@ function refresh() {
   $('#chart').innerHTML = chartHTML(ed.exam, {
     cursor: m === 'ppd' ? ed.seq[ed.cur] : null,
     toothSel: m === 'ppd' && voice.on && voice.toothSel ? voice.toothSel : null,
-    ctx: voice.on && voice.mode === 'bop' ? voice.ctx : null,
+    ctx: voice.on && voice.mode === 'bop' ? voice.ctx : usePocketBlock() ? pocketBlock() : null,
     mobCursor: m === 'mob' ? MOB_SEQ[ed.mob] : null,
     furCursor: m === 'fur' ? FURC_SEQ[ed.fur] : null,
     prev: ed.showDiff ? ed.prev : null,
@@ -1062,11 +1062,13 @@ function setupChartZoom() {
 function placeBopTag() {
   const el = $('#boptag');
   if (!el) return;
-  const show = voice.on && voice.mode === 'bop' && voice.ctx && view.name === 'editor';
+  const bop = voice.on && voice.mode === 'bop' && voice.ctx;
+  const blk = !bop && view.name === 'editor' && usePocketBlock() ? pocketBlock() : null; // ポケットの飛び飛びのブロック
+  const show = (bop || blk) && view.name === 'editor';
   el.hidden = !show;
   if (!show) return;
-  const label = ctxLabel(voice.ctx);
-  if (el.dataset.label !== label) { el.innerHTML = `<small>出血を入れる所</small>${esc(label)}`; el.dataset.label = label; }
+  const label = ctxLabel(bop ? voice.ctx : blk), head = bop ? '出血を入れる所' : 'ポケットのブロック';
+  if (el.dataset.label !== head + label) { el.innerHTML = `<small>${head}</small>${esc(label)}`; el.dataset.label = head + label; }
   const ch = $('#chart');
   if (!ch) return;
   const hit = (sel) => {
@@ -1523,6 +1525,7 @@ function undoProv() {
   voice.specTooth = p.specTooth; voice.bopTooth = p.bopTooth; voice.bopLast = p.bopLast;
   if ('pendingSpec' in p) voice.pendingSpec = p.pendingSpec;
   if (p.ctx) voice.ctx = { ...p.ctx };
+  if ('pblock' in p) voice.pblock = p.pblock;
 }
 function voiceInterim(text) {
   if (voice.discard) return; // フットスイッチで取り消した文の続き
@@ -1537,7 +1540,7 @@ function voiceInterim(text) {
     const fresh = !voice.prov;
     undoProv();
     if (fresh) voice.cue = ed.cur; // 話し始め。ここから進んだぶんを合図する
-    const before = { cur: ed.cur, toothSel: voice.toothSel, lastSite: voice.lastSite, endedSite: voice.endedSite, ctx: voice.ctx ? { ...voice.ctx } : null,
+    const before = { cur: ed.cur, toothSel: voice.toothSel, lastSite: voice.lastSite, endedSite: voice.endedSite, ctx: voice.ctx ? { ...voice.ctx } : null, pblock: voice.pblock || null,
       specTooth: voice.specTooth, bopTooth: voice.bopTooth, bopLast: voice.bopLast, pendingSpec: voice.pendingSpec }; // 仮入力を戻すときに、言葉の続きの記憶も戻す
     voice.junkCut = false; voice.specCut = false;
     const ops = handleSpeech(text, true);
@@ -2103,8 +2106,8 @@ function cutRec(reason = '') {
   // 1つの文の中で最初に区切るとき、その前の状態を覚えておく（iPadが前の部分を書き換えたら、まとめて戻して入れ直すため）
   if (!base) {
     const p = voice.prov, at = p && p.ops ? voice.hist.indexOf(p.ops) : -1; // 仮入力が入る前の状態から
-    const src = p || { cur: ed.cur, toothSel: voice.toothSel, lastSite: voice.lastSite, endedSite: voice.endedSite, ctx: voice.ctx, specTooth: voice.specTooth, bopTooth: voice.bopTooth, bopLast: voice.bopLast, pendingSpec: voice.pendingSpec };
-    voice.session = { hist0: at >= 0 ? at : voice.hist.length, cur: src.cur, toothSel: src.toothSel || null, lastSite: src.lastSite, endedSite: src.endedSite, ctx: src.ctx ? { ...src.ctx } : null,
+    const src = p || { cur: ed.cur, toothSel: voice.toothSel, lastSite: voice.lastSite, endedSite: voice.endedSite, ctx: voice.ctx, pblock: voice.pblock || null, specTooth: voice.specTooth, bopTooth: voice.bopTooth, bopLast: voice.bopLast, pendingSpec: voice.pendingSpec };
+    voice.session = { hist0: at >= 0 ? at : voice.hist.length, cur: src.cur, toothSel: src.toothSel || null, lastSite: src.lastSite, endedSite: src.endedSite, ctx: src.ctx ? { ...src.ctx } : null, pblock: src.pblock || null,
       specTooth: src.specTooth, bopTooth: src.bopTooth, bopLast: src.bopLast, pendingSpec: src.pendingSpec };
   }
   voiceFinal(text);
@@ -2122,6 +2125,7 @@ function rollbackSession(full) {
   while (voice.hist.length > S.hist0) undoVoiceOps(voice.hist.pop());
   ed.cur = S.cur; voice.lastSite = S.lastSite; voice.endedSite = S.endedSite;
   if (S.ctx) voice.ctx = { ...S.ctx };
+  if ('pblock' in S) voice.pblock = S.pblock;
   voice.specTooth = S.specTooth; voice.bopTooth = S.bopTooth; voice.bopLast = S.bopLast; voice.toothSel = S.toothSel || null;
   if ('pendingSpec' in S) voice.pendingSpec = S.pendingSpec;
   voice.consumed = ''; voice.session = null;
@@ -2617,6 +2621,15 @@ function handleBopSpeech(raw, provisional, dry) {
   return ops;
 }
 
+// ポケットの飛び飛び：今のブロック（出血モードと同じ考え方。2026-12-13 利用者の案）。「左上 頬側」で選び、「5 近心 4」はそのブロックの5番。
+// 歯の名前を言って入れた・移動した所（specDone）でもブロックが変わる。チャートを押したら、押した歯のブロック
+function pocketBlock() {
+  const p = voice.pblock, st = voice.specTooth;
+  if (p && !(st && st.kind === 'tap' && st.at > p.at)) return p;
+  const c = st ? { t: st.t, side: st.side } : ed.seq[ed.cur] ? { t: ed.seq[ed.cur].t, side: ed.seq[ed.cur].k[0] } : null;
+  return c ? { q: quad(c.t), side: c.side, at: 0 } : null;
+}
+const usePocketBlock = () => voice.on && voice.mode === 'ppd' && ed.exam && !isBasic(ed.exam) && isJump();
 const CMD_RE = /出血モード|ポケットモード|今どこ|いまどこ|現在地|どこ/;
 function handleSpeech(raw, provisional = false, dry = false) {
   voice.lastGuide = null;
@@ -2659,6 +2672,14 @@ function handleSpeech(raw, provisional = false, dry = false) {
   const ops = [], done = [];
   let target = null;
   let blocked = false; // 指定した歯が欠損などで見つからないときは、次の歯の指定まで数字を入れない
+  const useBlk = jump && !basic;
+  let blkSaid = null, skipTok = null, needMsg = false;
+  // ブロックを選んだ直後（まだ歯を言っていない）は、歯の番号のない部位・数字を入れない（前の歯に入らないように）
+  let needTooth = useBlk && !!voice.pblock && !!voice.pblock.fresh && !(voice.specTooth && voice.specTooth.kind === 'tap' && voice.specTooth.at > voice.pblock.at);
+  if (useBlk) { // 部位の言葉のすぐ前の数字1つ（1〜8）は、ブロックの歯の番号（「5 近心 4」）。前が部位の言葉なら深さ（「近心 4 遠心 3」）
+    toks = toks.map((t, i) => (t.type === 'num' && !t.ban && t.vals.length === 1 && t.vals[0] >= 1 && t.vals[0] <= 8 && toks[i + 1] && ['pos', 'side'].includes(toks[i + 1].type)
+      && !(toks[i - 1] && toks[i - 1].type === 'pos') ? { ...t, ban: true } : t));
+  }
   const lastNum = toks.map((t) => t.type).lastIndexOf('num');
   const hasTooth = toks.some((t) => t.type === 'tooth' || t.ban);
   const fixes = []; // 1か所の言い直し（案内で確かめられるように読み上げる）
@@ -2675,7 +2696,7 @@ function handleSpeech(raw, provisional = false, dry = false) {
   const ctxNow = () => (voice.specTooth ? { t: voice.specTooth.t, side: voice.specTooth.side } : { t: ed.seq[ed.cur].t, side: ed.seq[ed.cur].k[0] });
   const ctx0 = ctxNow(); // 言い始めたときの今の歯（声で返すとき、歯や側が変わったら名前も言う）
   const specTarget = () => { const c = ctxNow(); return { t: c.t, side: c.side, pos: null, named: true }; };
-  const specDone = (s, kind = 'spec', filled = false) => { voice.specTooth = { t: s.t, side: s.k[0], at: Date.now(), kind, filled }; };
+  const specDone = (s, kind = 'spec', filled = false) => { voice.specTooth = { t: s.t, side: s.k[0], at: Date.now(), kind, filled }; if (!basic && s.k !== 'x') voice.pblock = { q: quad(s.t), side: s.k[0], at: Date.now() }; needTooth = false; };
   const firstSiteWord = toks.findIndex((t) => t.type === 'side' || t.type === 'pos');
   let moved = false;
   const cur = () => ed.seq[ed.cur];
@@ -2707,10 +2728,23 @@ function handleSpeech(raw, provisional = false, dry = false) {
   };
 
   for (const tk of toks) {
-    if (tk.ban) { // 「5番」：直前に入れたエリア（なければ今のエリア）の5番。エリアの区切りの直後でも、言い終えたエリアの歯を直せる
-      moveToTarget(); blocked = false;
-      const base = voice.lastSite || cur();
-      target = { t: quad(base.t) * 10 + tk.vals[0], side: base.k[0], pos: null, named: true, tooth: true };
+    if (tk === skipTok) continue;
+    if (tk.ban) { // 「5番」：直前に入れたエリア（なければ今のエリア）の5番。エリアの区切りの直後でも、言い終えたエリアの歯を直せる。飛び飛びは今のブロックの5番
+      moveToTarget(); blocked = false; needTooth = false;
+      const b = useBlk ? pocketBlock() : null, base = voice.lastSite || cur();
+      target = { t: (b ? b.q : quad(base.t)) * 10 + tk.vals[0], side: b ? b.side : base.k[0], pos: null, named: true, tooth: true };
+      continue;
+    }
+    if (useBlk && tk.type === 'quad') { // 「左上 頬側」：ブロックを選ぶ（側を言わなければ今の側）
+      moveToTarget(); target = null; blocked = false;
+      const nx = toks[toks.indexOf(tk) + 1];
+      if (nx && nx.type === 'side') skipTok = nx;
+      voice.pblock = { q: tk.q, side: nx && nx.type === 'side' ? nx.side : (pocketBlock() || { side: 'b' }).side, at: Date.now(), fresh: true };
+      blkSaid = voice.pblock; needTooth = true; voice.toothSel = null;
+      continue;
+    }
+    if (needTooth && !tk.ban && ['side', 'pos', 'num', 'flag', 'all'].includes(tk.type)) {
+      if (!needMsg) done.push('歯の番号が聞き取れませんでした。入力していません'); needMsg = true; blocked = true;
       continue;
     }
     if (tk.type === 'tooth') { moveToTarget(); blocked = false; target = { t: tk.t, side: null, pos: null, named: true, tooth: true }; }
@@ -2842,12 +2876,14 @@ function handleSpeech(raw, provisional = false, dry = false) {
     else if (reply === 'each' && said) moveItem = { reply: true, text: said };
     else moveItem = { tone: 'pop' };
   }
+  if (blkSaid && !ops.length && !moved) done.unshift(`${ctxLabel(blkSaid)} を選びました（歯の番号と場所をどうぞ）`);
   voice.lastGuide = ppdGuide(cur0, ed.cur, ops, done, complete0, ppdComplete(), moved && !ops.length, moved, moveItem);
   if (jump && echoes.length) voice.lastGuide = voice.lastGuide.filter((g) => g.tone === 'buzz'); // 飛び飛びは道案内の代わりに、入った場所を返す
   if ((fixes.length || echoes.length) && guideOn('enabled')) {
     const reply = replyMode();
     voice.lastGuide.unshift(reply === 'tone' ? { tone: 'pop' } : { reply: true, text: [...fixes, ...echoes].map((x) => x[reply === 'full' ? 'full' : 'short']).join('、') });
   }
+  if (blkSaid && guideOn('enabled')) voice.lastGuide.unshift(replyMode() === 'tone' ? { tone: 'chime' } : { reply: true, tone: 'chime', text: ctxLabel(blkSaid) }); // ブロックを選んだら声で返す（聞き違いに気づけるように）
   if (undone && !ops.length && guideOn('enabled')) { // 取り消したら、どこから言い直すかを伝える
     const c = cur();
     voice.lastGuide = [{ text: `取り消しました。${c.t % 10}番 ${posText(c)}から` }];
