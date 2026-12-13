@@ -303,7 +303,6 @@ dialog.closable .dlg-body > h2:first-child { padding-right: 46px; }
   background: linear-gradient(#64748b, #64748b) center / calc(100% - 56px) 3px no-repeat; }
 .plcross i { display: flex; align-items: center; justify-content: center; font-style: normal; font-weight: 700; font-size: 15px; min-height: 40px; cursor: pointer;
   color: #4c1d95; padding: 0 4px; border: 2px solid #a78bfa; border-radius: 12px; background: #fff; }
-.plcross i.up { background: #f5f3ff; }
 .plcross i.sel { background: var(--plaque); border-color: var(--plaque); color: #fff; }
 .plcross .mid { background: #64748b; border-radius: 2px; }
 .plcross em { font-style: normal; font-weight: 800; color: #6d28d9; font-size: 13px; display: flex; align-items: center; justify-content: center; }
@@ -313,6 +312,14 @@ dialog.closable .dlg-body > h2:first-child { padding-right: 46px; }
 .plgrid .tool[data-face="md"] { font-size: 17px; }
 .plgrid .tool.rng { border-color: var(--plaque); }
 .plfoot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+.plpcr { align-self: center; margin-right: 6px; font-size: 16px; font-weight: 700; color: #4c1d95; white-space: nowrap; } /* 枠なしの文字（ボタンと間違えないように） */
+.plpcr b { font-size: 22px; margin-left: 2px; }
+/* 面を選ぶまでは範囲を薄く（押せないと分かるように）、選ぶと濃い紫 */
+.plgrid:not(.nofc) .plcross i { border-color: var(--plaque); }
+.plgrid.nofc .plcross i, .plgrid.nofc .tool.rng { border-color: #e2e8f0; color: #cbd5e1; background: #f8fafc; }
+.plgrid.nofc .plcross em, .plgrid.nofc .blab[style*="lr"] { color: #cbd5e1; }
+.plgrid.nofc .plcross { background-image: linear-gradient(#cbd5e1, #cbd5e1); }
+.plgrid.nofc .plcross .mid { background: #cbd5e1; }
 @media (max-width: 600px) { /* iPhone 縦：面を上、範囲を下に */
   .plgrid { gap: 5px; grid-template-columns: 34px 1fr 1fr 1fr 1fr;
     grid-template-areas: 'lf md md b b' 'lf md md l l' 'cx cx cx cx cx' 'al al al al al'; }

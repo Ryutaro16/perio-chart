@@ -934,6 +934,7 @@ async function finishCheck(ex) {
 function refresh() {
   if (!voice.prov) checkVoiceFixes(); // 仮入力のあいだは確定してから判断する
   const m = ed.mode;
+  if (m === 'pcr' && !isBasic(ed.exam) && !hasPlaque(ed.exam) && !plaqueNone(ed.exam)) { ed.exam.pcrNone = true; touch(false); } // プラークのタブを開いたら「調べた」扱い（付いていなければ PCR 0%）
   $('#chart').innerHTML = chartHTML(ed.exam, {
     cursor: m === 'ppd' ? ed.seq[ed.cur] : null,
     toothSel: m === 'ppd' && voice.on && voice.toothSel ? voice.toothSel : null,
@@ -1194,14 +1195,14 @@ function padHTML() {
     const rb = (v, area) => `<button class="tool rng" data-range="${v}" style="grid-area:${area}">${PL_RANGES.find(([k]) => k === v)[1]}</button>`;
     body = `<div class="pad-status">${flashHTML()}<span>まとめて：<strong>① 面を選ぶ → ② 押す・なぞると付く</strong></span>
         <span class="tip">かたまりを押す・なぞると、指を離したときに付きます（前歯＝1〜3、臼歯＝4〜8）。もう全部付いている所は外れます</span></div>
-      <div class="plgrid">
+      <div class="plgrid${ed.plFaces.size ? '' : ' nofc'}">
         <span class="blab" style="grid-area:lf">①面</span>
         ${fb('md', '近遠心', 'md')}${fb('b', '頬側', 'b')}${fb('l', '舌側', 'l')}
         <span class="blab" style="grid-area:lr">②範囲</span>
         ${plCrossHTML()}${rb('all', 'al')}
       </div>
       <div class="plfoot">
-        ${hasPlaque(ed.exam) ? '' : `<button class="tool${plaqueNone(ed.exam) ? ' on' : ''}" data-act="pcrnone">${plaqueNone(ed.exam) ? '✓ 付着なし（PCR 0%）' : '付着なし（PCR 0%）'}</button>`}
+        ${plPcrHTML()}
         <button class="tool" data-act="pcrclear">すべて消す</button>
       </div>`;
   }
@@ -1267,6 +1268,11 @@ function fillEmptyPPD() {
 const PL_SEGS = [['1p', '1a', '2a', '2p'], ['4p', '4a', '3a', '3p']];
 const segTeeth = (sg) => { const q = +sg[0], ns = sg[1] === 'a' ? [1, 2, 3] : [4, 5, 6, 7, 8]; return ns.map((n) => q * 10 + n); };
 const segName = (sg) => `${QNAME[sg[0]]}${sg[1] === 'a' ? '前歯' : '臼歯'}`;
+// プラークの欄の右下に今の PCR を枠なしの文字で出す（表示だけ。付着なしのボタンは廃止。2026-12-13 利用者の指定）
+function plPcrHTML() {
+  const st = calcStats(ed.exam);
+  return st.pcr == null ? '' : `<span class="plpcr">PCR <b>${fmtPct(st.pcr)}</b></span>`;
+}
 function plCrossHTML() {
   const seg = (sg) => {
     const right = sg[0] === '1' || sg[0] === '4', up = sg[0] === '1' || sg[0] === '2', ant = sg[1] === 'a';
@@ -1426,7 +1432,6 @@ function onPadTap(e) {
       ed.plRange = b.dataset.range;
       applyPlaque(null);
     }
-    else if (act === 'pcrnone') ed.exam.pcrNone = !plaqueNone(ed.exam);
     else if (act === 'pcrclear') {
       ed.undo = { kind: 'pl', before: ALL.map((t) => [t, { ...T[t].pl }]), pcrNone: plaqueNone(ed.exam), carryPl: { ...((ed.exam.carry || {}).pl || {}) } };
       for (const t of ALL) T[t].pl = {};
