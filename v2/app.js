@@ -883,7 +883,7 @@ async function openEditor(examId) {
   $('#chart').onclick = onChartTap;
   $('#pad').onclick = onPadTap;
   loadZoom(); zm.smooth = false; zm.touching = false;
-  voice.marks = null; // 前の検査で光らせた印を持ち越さない
+  voice.marks = null; voice.recent = null; // 前の検査で光らせた印・最近の入力を持ち越さない
   setupChartZoom();
   refresh();
   zm.smooth = true;
@@ -1598,17 +1598,35 @@ function addVoiceLog(text, startIdx, ops, said) {
   const info = diagText(voice.diag, voice.cutReason);
   voice.diag = null; voice.cutReason = ''; voice.pend = '';
   const e = ed.seq[ed.cur], sel = voice.toothSel, id = uid();
-  voice.log.unshift({ id, time: new Date().toLocaleString('ja-JP'), start: s ? siteName(s.t, s.k) : '', raw: text, result: voice.lastResult || '', ok: voice.ngNext ? false : null, correct: '', info,
+  const dupOps = (ops || []).filter(isDupOp);
+  const dupNote = dupOps.length ? `（すでに入っていた：${[...new Set(dupOps.map((o) => shortSite(o)))].join('・')}）` : '';
+  pushRecent(ops);
+  voice.log.unshift({ id, time: new Date().toLocaleString('ja-JP'), start: s ? siteName(s.t, s.k) : '', raw: text, result: (voice.lastResult || '') + dupNote, ok: voice.ngNext ? false : null, correct: '', info,
     exam: String(ex.id || '').replace(/-/g, '').slice(0, 6), date: ex.date || '', kind: isBasic(ex) ? '基本' : is4(ex) ? '精密4点' : '精密', mode: voice.mode === 'bop' ? '出血' : 'ポケット',
     how: voice.mode === 'bop' || isBasic(ex) ? '' : isJump() ? '飛び飛び' : '順に',
     end: sel ? `${toothName(sel.t)}${sel.side ? ' ' + sideName(sel.t, sel.side) : ''}（歯だけ選択）` : e ? siteName(e.t, e.k) : '',
     said: guideSaid(said), dev: `${deviceName()}・${innerWidth > innerHeight ? '横' : '縦'}`,
     set: `区切り${silenceSec() ? silenceSec() + '秒' : 'しない'}・返し方${replyMode()}・音量${Math.round(guideVol() * 100)}%` });
-  voice.ngNext = false; voice.chkSeen = null;
+  voice.ngNext = false; voice.chkSeen = null; voice.dupSeen = null;
   voice.log.length = Math.min(voice.log.length, VOICE_LOG_MAX);
   if (!voice.prov) checkVoiceFixes(); // 仮入力のあいだは確定してから判断する
   watchVoiceOps(id, ops);
   saveVoiceLog();
+}
+// 4 帯の「最近」：声で入れた所の最後の3件（確定した文だけ。画面をちらっと見て確かめられるように。2026-12-13）
+function pushRecent(ops) {
+  if (!ops || !ops.length || !ed.exam) return;
+  const T = ed.exam.teeth, items = [];
+  for (const o of ops) {
+    if (!['ppd', 'bop', 'pus'].includes(o.field)) continue;
+    const v = T[o.t][o.field][o.k];
+    const val = o.field === 'ppd' ? (v == null ? '—' : String(v)) : o.field === 'bop' ? (v ? '●' : '○') : v ? '▲' : '△';
+    const key = `${o.t}:${o.k}`, ex = items.find((x) => x.key === key);
+    if (ex) ex.val = o.field === 'ppd' ? `${val}${ex.val.replace(/^[\d—]+/, '')}` : `${ex.val}${val}`;
+    else items.push({ key, site: shortSite(o), val });
+  }
+  if (!items.length) return;
+  voice.recent = [...items.reverse(), ...(voice.recent || [])].slice(0, 3);
 }
 // あとで直した：声で入れた所を2分以内に別の値にした（ボタン・声・取り消し）ら、その聞き取りの行に残す
 const FIX_WATCH_MS = 120000;
@@ -1665,19 +1683,25 @@ function markVoiceOps(ops) {
   const now = Date.now(), T = ed.exam.teeth, chk = [];
   for (const o of ops) {
     if (!['ppd', 'bop', 'pus'].includes(o.field) || o.k == null) continue;
-    let kind = 'vnew';
-    if (o.field === 'ppd') {
+    let kind = isDupOp(o) ? 'vdup' : 'vnew';
+    if (kind === 'vnew' && o.field === 'ppd') {
       const v = T[o.t].ppd[o.k], pt = ed.prev && ed.prev.teeth[o.t];
       const pv = pt && !pt.missing && isBasic(ed.prev) === isBasic(ed.exam) ? pt.ppd[o.k] : null;
       if (v != null && (v >= VCHK_MIN || (pv != null && v - pv >= VCHK_JUMP))) { kind = 'vchk'; chk.push({ id: `${o.t}:${o.k}:${v}`, text: `${o.k === 'x' ? toothName(o.t) : siteName(o.t, o.k)} ${v}` }); }
     }
     const key = `${o.t}:${o.k}`, old = voice.marks.get(key);
     if (old && old.kind === kind) continue; // 話している間に同じ文が何度も届いても、光る時間は延ばさない
-    voice.marks.set(key, { kind, until: now + (kind === 'vchk' ? VCHK_MS : VMARK_MS) });
+    voice.marks.set(key, { kind, until: now + (kind === 'vchk' ? VCHK_MS : kind === 'vdup' ? VDUP_MS : VMARK_MS) });
   }
   paintMarks();
   clearTimeout(voice.markTimer);
   voice.markTimer = setTimeout(expireMarks, VMARK_MS + 50);
+  // すでに同じ値・出血が入っていた所：ポッの代わりにポポッ（その文で初めての所だけ。話している間に同じ文が何度も届くため）
+  const dups = ops.filter(isDupOp).map((o) => `${o.t}:${o.k}:${o.field}`);
+  voice.dupSeen ||= new Set();
+  const dnew = dups.filter((d) => !voice.dupSeen.has(d));
+  dnew.forEach((d) => voice.dupSeen.add(d));
+  if (dnew.length && guideOn('enabled')) playTone('dup');
   if (chk.length) {
     voice.warn = [voice.warn, `確かめて：${chk.map((c) => c.text).join('、')}（入れました）`].filter(Boolean).join('／');
     renderVoice();
@@ -1688,6 +1712,13 @@ function markVoiceOps(ops) {
     if (fresh.length && guideOn('enabled')) playTone('chk');
   }
 }
+// 声で入れた所に、もう同じ値（出血・排膿）が入っていた（前回から引き継いだ「未確定」の値は、確定させたので入れた扱い。2026-12-13）
+function isDupOp(o) {
+  if (!ed.exam || o.oldCarry || !['ppd', 'bop', 'pus'].includes(o.field)) return false;
+  const now = ed.exam.teeth[o.t][o.field][o.k];
+  return o.old != null && now != null && o.old === now && (o.field === 'ppd' || now === true);
+}
+const VDUP_MS = 1500;
 function expireMarks() {
   if (!voice.marks) return;
   const now = Date.now();
@@ -1698,7 +1729,7 @@ function expireMarks() {
 function paintMarks() {
   const ch = $('#chart');
   if (!ch) return;
-  ch.querySelectorAll('td.vnew, td.vchk').forEach((td) => td.classList.remove('vnew', 'vchk'));
+  ch.querySelectorAll('td.vnew, td.vchk, td.vdup').forEach((td) => td.classList.remove('vnew', 'vchk', 'vdup'));
   for (const [key, m] of voice.marks || []) {
     const [t, k] = key.split(':');
     ch.querySelector(`td[data-t="${t}"][data-k="${k}"]`)?.classList.add(m.kind);
@@ -1965,7 +1996,7 @@ function unlockAudio() {
   try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch { /* 音が出せない環境 */ }
   try { if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { /* 読み上げが使えない環境 */ }
 }
-const TONES = { chime: [[880, 0, 0.13], [1318, 0.14, 0.22]], buzz: [[196, 0, 0.3]], pop: [[1100, 0, 0.06]], chk: [[1568, 0, 0.07], [1568, 0.12, 0.07]] };
+const TONES = { chime: [[880, 0, 0.13], [1318, 0.14, 0.22]], buzz: [[196, 0, 0.3]], pop: [[1100, 0, 0.06]], chk: [[1568, 0, 0.07], [1568, 0.12, 0.07]], dup: [[880, 0, 0.05], [880, 0.09, 0.05]] }; // dup＝ポポッ（もう入っていた）
 function playTone(kind) {
   return new Promise((res) => {
     const vol = guideVol();
@@ -2188,7 +2219,7 @@ function bopCue(ops) {
   const key = `${voice.ctx.q}${voice.ctx.side}`;
   if (voice.ctxCue && voice.ctxCue !== key && guideOn('area')) playTone('chime');
   voice.ctxCue = key;
-  const n = ops ? new Set(ops.filter((o) => o.field === 'bop' && ed.exam.teeth[o.t].bop[o.k]).map((o) => o.t)).size : 0;
+  const n = ops ? new Set(ops.filter((o) => o.field === 'bop' && ed.exam.teeth[o.t].bop[o.k] && !isDupOp(o)).map((o) => o.t)).size : 0; // もう付いていた所はポポッ（markVoiceOps）
   if (n > (voice.bopPopN || 0) && guideOn('tooth')) playTone('pop');
   voice.bopPopN = Math.max(n, voice.bopPopN || 0);
 }
@@ -2273,7 +2304,9 @@ function renderVoice() {
     const tooth = voice.bopTooth && Math.floor(voice.bopTooth / 10) === c.q ? `<small>${voice.bopTooth % 10}番</small>` : '';
     bopArea = `<span class="vctx"><span class="vmap${basicEx ? ' b4' : ''}">${rows.map((r) => r.map(cell).join('')).join('')}</span><b>${ctxLabel(c)}</b>${tooth}</span>`;
   }
-  v.innerHTML = `<div class="vrow vtop">${state}${where}${bopArea}${nowTooth}${voice.warn ? `<span class="vwarn">⚠ ${esc(voice.warn)}</span>` : ''}</div>
+  const recent = voice.on && voice.recent && voice.recent.length
+    ? `<span class="vrecent"><small>最近</small>${voice.recent.map((x) => `<i>${esc(x.site)} <b>${esc(x.val)}</b></i>`).join('')}</span>` : '';
+  v.innerHTML = `<div class="vrow vtop">${state}${where}${bopArea}${nowTooth}${recent}${voice.warn ? `<span class="vwarn">⚠ ${esc(voice.warn)}</span>` : ''}</div>
     <div class="vrow vbot"><span class="vm">${voice.msg}</span>${voice.interim ? `<span class="vi">${esc(voice.interim)}…</span>` : ''}
     ${voice.mode !== 'bop' && !isBasic(ed.exam || {}) ? `<button class="tool undo vjump${isJump() ? ' on' : ''}" id="vjump" title="入れ方を切り替える">${isJump() ? '↔ 飛び飛び' : '→ 順に'}</button>` : ''}<button class="tool undo vpad" id="vpad" title="下のボタンを出す・たたむ">${voice.padOpen ? '▼ たたむ' : '▲ ボタン'}</button><button class="tool undo vlogbtn vng" id="vng" title="今の聞き取りは違う">✕ 違う</button><button class="tool undo" id="vhelp">？ 話し方</button><button class="tool undo" id="vmute">${voice.muted ? '🔇 案内オフ' : '🔈 案内'}</button><button class="tool undo" id="vlog">聞き取りの記録</button><button class="tool undo" id="vtest">読み上げテスト</button></div>
 `;
@@ -2624,6 +2657,16 @@ function handleBopSpeech(raw, provisional, dry) {
 
 // ポケットの飛び飛び：今のブロック（出血モードと同じ考え方。2026-12-13 利用者の案）。「左上 頬側」で選び、「5 近心 4」はそのブロックの5番。
 // 歯の名前を言って入れた・移動した所（specDone）でもブロックが変わる。チャートを押したら、押した歯のブロック
+// 測る順番に並べたブロック（あご×側）。「次」「戻る」で使う
+function blockOrder() {
+  const out = [];
+  for (const s of ed.seq || []) {
+    if (s.k === 'x') continue;
+    const q = quad(s.t), side = s.k[0];
+    if (!out.some((b) => b.q === q && b.side === side)) out.push({ q, side });
+  }
+  return out;
+}
 function pocketBlock() {
   const p = voice.pblock, st = voice.specTooth;
   if (p && !(st && st.kind === 'tap' && st.at > p.at)) return p;
@@ -2744,6 +2787,16 @@ function handleSpeech(raw, provisional = false, dry = false) {
       blkSaid = voice.pblock; needTooth = true; voice.toothSel = null;
       continue;
     }
+    if (useBlk && (tk.type === 'next' || tk.type === 'prev')) { // 「次」「戻る」：測る順番で次（前）のブロックへ（2026-12-13）
+      moveToTarget(); target = null; blocked = false;
+      const order = blockOrder(), b0 = pocketBlock();
+      const i = b0 ? order.findIndex((b) => b.q === b0.q && b.side === b0.side) : -1;
+      const nb = order[Math.min(order.length - 1, Math.max(0, i < 0 ? 0 : i + (tk.type === 'next' ? 1 : -1)))];
+      if (!nb || (b0 && nb.q === b0.q && nb.side === b0.side)) { done.push(tk.type === 'next' ? '最後のブロックです' : '最初のブロックです'); continue; }
+      voice.pblock = { ...nb, at: Date.now(), fresh: true };
+      blkSaid = voice.pblock; needTooth = true; voice.toothSel = null;
+      continue;
+    }
     if (needTooth && !tk.ban && ['side', 'pos', 'num', 'flag', 'all'].includes(tk.type)) {
       if (!needMsg) done.push('歯の番号が聞き取れませんでした。入力していません'); needMsg = true; blocked = true;
       continue;
@@ -2787,6 +2840,17 @@ function handleSpeech(raw, provisional = false, dry = false) {
         blocked = true;
         done.push('部位（近心・中央・遠心）を言ってください。入力していません');
         continue;
+      }
+      // 飛び飛びで「5番 433」「右上5 433」（場所を言わずに数字だけ）：その歯の側の部位の数（6点法3・4点法2）と同じときだけ入れる（隣の歯にはみ出さない。2026-12-13）
+      if (jump && !basic && ((tg && tg.tooth && !tg.pos) || (!tg && voice.toothSel)) && tk.vals.length > 1) {
+        const need = is4(ed.exam) ? 2 : 3;
+        if (tk.vals.length !== need) {
+          target = null; blocked = true;
+          const ht = tg ? tg.t : voice.toothSel.t, hs = (tg && tg.side) || (voice.toothSel && voice.toothSel.side) || cur().k[0];
+          const ord = ed.seq.filter((x) => x.t === ht && x.k[0] === hs && !x.opt).map((x) => POS[x.k[1]]).join('・');
+          done.push(`数字は${need}つ言ってください（${ord}の順）。入力していません`);
+          continue;
+        }
       }
       moveToTarget();
       if (blocked) continue;
@@ -3802,12 +3866,42 @@ function leaveSettings() {
   if (f.name === 'paperdraft') return showPaperDraft(f.id);
   showList();
 }
+// 6 聞き取りの成績：週（月曜から）ごとに、話した回数（声かけ・会話は除く）・そのまま入った・入らなかった・あとで直した・×（2026-12-13）
+function vlogWeekly(log = voice.log, weeks = 6) {
+  const by = new Map();
+  for (const l of log) {
+    const m = String(l.time || '').match(/^(\d+)\/(\d+)\/(\d+)/);
+    if (!m || /声かけ・会話として無視/.test(l.result || '')) continue;
+    const d = new Date(+m[1], +m[2] - 1, +m[3]);
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    const key = `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+    const w = by.get(key) || { key, at: d.getTime(), n: 0, miss: 0, fixed: 0, ng: 0, ok: 0 };
+    w.n++;
+    const miss = WARN_RE.test(l.result || '');
+    if (miss) w.miss++;
+    if (l.fixed) w.fixed++;
+    if (l.ok === false) w.ng++;
+    if (!miss && !l.fixed && l.ok !== false) w.ok++;
+    by.set(key, w);
+  }
+  return [...by.values()].sort((a, b) => b.at - a.at).slice(0, weeks);
+}
+function vlogWeeklyHTML() {
+  const ws = vlogWeekly();
+  if (!ws.length) return '';
+  const pct = (a, n) => (n ? `${Math.round((a / n) * 100)}%` : '—');
+  return `<h3 class="costh">週ごとの成績</h3><p class="sub">声かけ・会話は数えません。「そのまま入った」＝入らなかった・あとで直した・× のどれでもない回。</p>
+    <div class="vweek"><table><thead><tr><th>週（月曜から）</th><th>回数</th><th>そのまま入った</th><th>入らなかった</th><th>あとで直した</th><th>×</th></tr></thead><tbody>
+    ${ws.map((w) => `<tr><td>${esc(w.key)}〜</td><td>${w.n}</td><td><b>${pct(w.ok, w.n)}</b> <small>${w.ok}</small></td><td>${w.miss}</td><td>${w.fixed}</td><td>${w.ng}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
 function vlogSettingsInner() {
   const n = voice.log.length, ng = voice.log.filter((l) => l.ok === false).length, fx = voice.log.filter((l) => l.fixed).length;
   const first = n ? voice.log[n - 1].time : '';
   return `<p>音声入力で話した内容を、患者さんをまたいで1回ずつ記録しています（新しい${VOICE_LOG_MAX}件まで）。聞き取った言葉・入った内容・あとで直した所・アプリの返事・検査の種類・入れ方・端末などが入ります。患者さんの名前は入りません。「書き出す」で表（CSV）にして送ると、聞き間違いの原因と直し方を分析できます。</p>
     <p class="vlogsum">${n ? `${n}件（${esc(first)} から）　<b class="ng">× ${ng}</b>　あとで直した ${fx}` : 'まだ記録がありません'}</p>
     <div class="row-tools"><button class="btn primary" id="vsExport" ${n ? '' : 'disabled'}>記録を書き出す</button><button class="btn" id="vsShow">記録を見る</button><button class="btn" id="vsClear" ${n ? '' : 'disabled'}>記録を消す</button></div>
+    ${vlogWeeklyHTML()}
     <h3 class="costh">読み上げテスト</h3><p class="sub">お題を読み上げて、正しく聞き取れるかを確かめます。結果は別に記録され、テストの画面から書き出せます。</p><button class="btn" id="vtOpen">読み上げテストを開く</button>`;
 }
 function bindVlogSettings() {
