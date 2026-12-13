@@ -2344,7 +2344,10 @@ const SPEECH_FIX = [
   [/真ん中|まんなか|まん中|マンナカ/g, '中央'], // 「なか」より先に（「まん中央」にならないように）
   [/(左|右)辺/g, '$1上'], [/イオン/g, '4'], [/置く/g, '遠心'], [/栄伸|栄進|栄真/g, '遠心'], [/勤診|金診|近診/g, '近心'], [/(右上|左上|右下|左下)\s*地位/g, '$1 1'], // 2026-11-15 夕方の記録（イオン＝よん、置く＝おく、栄進＝遠心、参勤診＝3 近心、左下地位＝左下1）
   [/右右(?=\s*[1-8一二三四五六七八])/g, '右上'], [/心身/g, '近心'], [/大久保/g, '遠心5'], [/^\s*子\s*$/g, '5'], // 2026-11-15 の記録（「右右6」「心身」「大久保」＝奥5、「子」＝5）
-  [/てまえ|手前|まえ|マエ|前(?!部)/g, '近心'], [/おく|オク|奥|億/g, '遠心'], [/なか|ナカ|中(?![央王応を])/g, '中央'],
+  // 2026-12-05 の記録：「左上」→「左エ・左英・左目・左腕」、「左上5」→「左英語」、「左上6」→「左エロ」、「左下」→「左歯科」、「右上1」→「右上地」、「6番」→「6枚」
+  [/(左|右)英語/g, '$1上5'], [/(左|右)エロ/g, '$1上6'], [/(左|右)(?:エ|英|目|腕)/g, '$1上'], [/(左|右)歯科/g, '$1下'],
+  [/(右上|左上|右下|左下)\s*地(?!位)/g, '$1 1'], [/([1-8])\s*枚/g, '$1番'],
+  [/てまえ|手前|まえ|マエ|前(?!部)/g, '近心'], [/おく|オク|奥|億|後ろ|うしろ|ウシロ/g, '遠心'], [/なか|ナカ|中(?![央王応を])/g, '中央'], // 後ろ＝遠心（2026-12-13 確認）
   // 部位の言葉の聞き間違い。「聞き取りの記録」で見つかったものを元に、音の組み合わせで読み替える
   [/(右上|左上|右下|左下)?\s*([1-8])?\s*([5五後高口公校甲工交好向広])?\s*倍速/g, (m, q, d, pre) => (q ? `${q}${d || ''} 口蓋側` : `${pre && d ? d : ''} 口蓋側`)],
   [/(右上|左上|右下|左下)?\s*([1-8])?\s*([5五後高口公校甲工交好向広])?\s*階/g, (m, q, d, pre) => (!pre && d !== '5' ? m : q ? `${q}${d || ''} 口蓋側` : `${pre && d ? d : ''} 口蓋側`)], // 「5階」＝口蓋側
@@ -2389,7 +2392,7 @@ function tokenizeSpeech(raw) {
   s = s.replace(/[百千]/g, '');
   s = s.replace(/([1-8])\s*([番晩盤版])/g, ' $1$2 '); // 「335番」でも「5番」を前の数字と分ける
   const re = new RegExp([
-    '(?<q>右上|左上|右下|左下)\\s*の?\\s*(?<qd>[1-8])', // 歯（右上7など）
+    '(?<q>右上|左上|右下|左下)\\s*の?\\s*(?<qd>[1-8])(?:\\s*[番晩盤版])?', // 歯（右上7など。「右上4番」の番も歯の名前の一部）
     '(?<half>(?:右|左)(?![上下])\\s*[1-8])', // 上下が抜けた歯（右8など）
     '(?<quad>右上|左上|右下|左下)', // 番号のないブロック名（出血だけモードでは列の指定）
     '(?<ban>[1-8])\\s*[番晩盤版]', // 「5番」＝今のエリアの5番（出血モードでは歯の番号の数字と同じ）
@@ -2401,8 +2404,12 @@ function tokenizeSpeech(raw) {
   const QB = { 右上: 1, 左上: 2, 左下: 3, 右下: 4 };
   const toks = [];
   let m, end = 0, hit = 0; // hit＝入力の言葉として読めた文字の数
+  // 読めずに残った「左」「右」「番」は、歯の名前の聞き違い（「左エロ番」＝左上6番）。捨てると今の歯に入るので印を残す（2026-12-13）
+  let lostTooth = -1;
+  const lost = (gap) => { if (lostTooth < 0 && /[左右番]/.test(gap)) lostTooth = toks.length; };
   while ((m = re.exec(s))) {
     const g = m.groups;
+    lost(s.slice(end, m.index));
     hit += m[0].replace(/[\s!]/g, '').length;
     // 数字のあとに読めない言葉（「さささ」など）があれば印を残す。後ろに数字が続くと部位がずれるため、そこで止める
     if (toks.length && toks[toks.length - 1].type === 'num' && /\p{L}/u.test(s.slice(end, m.index))) toks.push({ type: 'junk' });
@@ -2433,6 +2440,9 @@ function tokenizeSpeech(raw) {
     else if (g.next) toks.push({ type: 'next' });
     else if (g.stop) toks.push({ type: 'stop' });
   }
+  lost(s.slice(end));
+  // 入れる言葉（数字・部位・側・出血など）があるときだけ。「右の天使の…」のような会話はそのまま無視する
+  if (lostTooth >= 0 && toks.slice(lostTooth).some((t) => ['num', 'pos', 'side', 'all', 'flag'].includes(t.type))) toks.splice(lostTooth, 0, { type: 'badtooth' });
   // 「どこ」だけは、その言葉だけのとき（「お兄さんどこ行く」で今の場所を読み上げていた。2026-11-15）
   if (toks.some((t) => t.type === 'where') && !/今どこ|いまどこ|現在地/.test(s) && s.replace(/どこ|[\s、。,.!?！？]/g, '')) return toks.filter((t) => t.type !== 'where');
   // 会話の中の数字を拾わない：数字しか読めず、読めない文字のほうが多い文（「お母さんに渡して」→ 3・2 が入っていた。2026-11-15）
@@ -2482,8 +2492,10 @@ function undoVoiceOps(ops) {
 // dry = 読み上げテスト用の試し実行（画面・保存・取り消し履歴には触らない）
 // 出血だけモード：数字は歯の番号。「右上 頬側」で列を決め、「7 遠心 近心」でその列の部位に出血を付ける
 const ctxLabel = (c) => (isBasic(ed.exam) ? QNAME[c.q] : `${QNAME[c.q]} ${c.side === 'b' ? '頬側' : c.q <= 2 ? '口蓋側' : '舌側'}`);
+// 出血モードの数字は歯の番号なので、漢字の「後」1文字は遠心（「左下4 後」「後」）。「左下後」のように上・下のすぐ後は 5番のまま（2026-12-13）
+const bopBack = (raw) => raw.replace(/後(?!ろ)/g, (m, off, str) => (/[上下]\s*$/.test(str.slice(0, off)) ? '5' : ' 遠心 '));
 function handleBopSpeech(raw, provisional, dry) {
-  const toks = tokenizeSpeech(raw);
+  const toks = tokenizeSpeech(bopBack(raw));
   if (provisional && (!toks.length || toks.some((t) => ['undo', 'stop'].includes(t.type)))) return null;
   const T = ed.exam.teeth, ctx = voice.ctx;
   const basic = isBasic(ed.exam); // 基本検査：歯の番号を言えば、その歯に出血（部位の言葉はいらない）
@@ -2533,10 +2545,16 @@ function handleBopSpeech(raw, provisional, dry) {
     undone = part;
     done.push(`${toothName(part[0].t)}の分を取り消しました`);
   };
+  let prevTk = null, lostT = false; // lostT：歯の名前が読めなかった。次に歯かエリアの名前を聞くまで何も付けない（今の列の別の歯に付くため）
   for (const tk of toks) {
+    const before = prevTk; prevTk = tk;
+    if (tk.type === 'tooth' || tk.type === 'quad') lostT = false;
+    else if (lostT && ['num', 'side', 'pos', 'all', 'flag'].includes(tk.type)) continue;
     if (tk.type === 'quad') { dropPending(); ctx.q = tk.q; voice.bopTooth = null; done.push(`${ctxLabel(ctx)} へ`); }
     else if (tk.type === 'side') {
       if (basic) continue;
+      // 「左下5 頬側 近心」：歯のすぐ後の側は、その歯の側（歯を捨てない。ポケットと同じ言い方。2026-12-13）
+      if (teeth.length === 1 && !posSeen && before && (before.type === 'tooth' || before.type === 'num')) { ctx.side = tk.side; continue; }
       dropPending(); ctx.side = tk.side; voice.bopTooth = null;
       if (done.length && done[done.length - 1].endsWith(' へ')) done.pop();
       done.push(`${ctxLabel(ctx)} へ`);
@@ -2564,7 +2582,7 @@ function handleBopSpeech(raw, provisional, dry) {
         else set(t, k, 'bop', false);
       }
       done.push(tk.field === 'pus' ? '→ 排膿にしました' : '→ 出血を外しました');
-    } else if (tk.type === 'badtooth') { teeth = []; posSeen = false; done.push('歯の名前が聞き取れませんでした。入力していません'); }
+    } else if (tk.type === 'badtooth') { teeth = []; posSeen = false; sawTooth = true; lostT = true; done.push('歯の名前が聞き取れませんでした。入力していません'); } // sawTooth：続く部位を前の歯に付けない
     else if (tk.type === 'undo') undoLast();
     else if (tk.type === 'stop') { if (!dry) voiceStop(); }
   }
