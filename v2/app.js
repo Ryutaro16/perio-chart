@@ -2204,8 +2204,12 @@ function bopGuide(ctx0, ctx1, ops, done, onlyTooth) {
       const w = o.k === 'x' ? (o.field === 'bop' && T[o.t].bop[o.k] ? '出血' : flagWord(o, T)) : o.field === 'bop' && T[o.t].bop[o.k] ? POS[o.k[1]] : `${POS[o.k[1]]} ${flagWord(o, T)}`;
       if (!g.words.includes(w)) g.words.push(w);
     }
-    for (const g of byTooth) words.push(reply === 'full' && g.t ? `${toothName(g.t)} ${g.words.join(' ')}` : `${g.t % 10}番 ${g.words.join(' ')}`);
-    if (!ops.length && onlyTooth && reply !== 'short') words.push(`${onlyTooth % 10}番`);
+    // 出血を付けた・歯だけ言ったときは声で返さない（ポッは bopCue で歯ごとに鳴る）。声の間は聞き取りを止めるので、続けて話すと切れていた（2026-12-13 利用者の希望）
+    // 声で返すのは、出血を外した・排膿にしたときだけ（回数が少なく、確かめたい操作）
+    for (const g of byTooth) {
+      const fw = g.words.filter((w) => !Object.values(POS).includes(w) && w !== '出血');
+      if (fw.length) words.push(reply === 'full' && g.t ? `${toothName(g.t)} ${fw.join(' ')}` : `${g.t % 10}番 ${fw.join(' ')}`);
+    }
   }
   if (words.length) items.push({ reply: true, text: words.join('、') });
   else if (ops.length && guideOn('echo')) {
@@ -2346,7 +2350,7 @@ const SPEECH_FIX = [
   [/右右(?=\s*[1-8一二三四五六七八])/g, '右上'], [/心身/g, '近心'], [/大久保/g, '遠心5'], [/^\s*子\s*$/g, '5'], // 2026-11-15 の記録（「右右6」「心身」「大久保」＝奥5、「子」＝5）
   // 2026-12-05 の記録：「左上」→「左エ・左英・左目・左腕」、「左上5」→「左英語」、「左上6」→「左エロ」、「左下」→「左歯科」、「右上1」→「右上地」、「6番」→「6枚」
   [/(左|右)英語/g, '$1上5'], [/(左|右)エロ/g, '$1上6'], [/(左|右)(?:エ|英|目|腕)/g, '$1上'], [/(左|右)歯科/g, '$1下'],
-  [/(右上|左上|右下|左下)\s*地(?!位)/g, '$1 1'], [/([1-8])\s*枚/g, '$1番'],
+  [/(右上|左上|右下|左下)\s*地(?!位)/g, '$1 1'], [/([1-8])\s*枚/g, '$1番'], [/交番/g, '5番'],
   [/てまえ|手前|まえ|マエ|前(?!部)/g, '近心'], [/おく|オク|奥|億|後ろ|うしろ|ウシロ/g, '遠心'], [/なか|ナカ|中(?![央王応を])/g, '中央'], // 後ろ＝遠心（2026-12-13 確認）
   // 部位の言葉の聞き間違い。「聞き取りの記録」で見つかったものを元に、音の組み合わせで読み替える
   [/(右上|左上|右下|左下)?\s*([1-8])?\s*([5五後高口公校甲工交好向広])?\s*倍速/g, (m, q, d, pre) => (q ? `${q}${d || ''} 口蓋側` : `${pre && d ? d : ''} 口蓋側`)],
@@ -2493,7 +2497,11 @@ function undoVoiceOps(ops) {
 // 出血だけモード：数字は歯の番号。「右上 頬側」で列を決め、「7 遠心 近心」でその列の部位に出血を付ける
 const ctxLabel = (c) => (isBasic(ed.exam) ? QNAME[c.q] : `${QNAME[c.q]} ${c.side === 'b' ? '頬側' : c.q <= 2 ? '口蓋側' : '舌側'}`);
 // 出血モードの数字は歯の番号なので、漢字の「後」1文字は遠心（「左下4 後」「後」）。「左下後」のように上・下のすぐ後は 5番のまま（2026-12-13）
-const bopBack = (raw) => raw.replace(/後(?!ろ)/g, (m, off, str) => (/[上下]\s*$/.test(str.slice(0, off)) ? '5' : ' 遠心 '));
+// 2026-12-13 夜の記録：「後後」＝5 うしろ、「午後6前」＝5 うしろ 6 まえ、「1円に禁止」＝1 遠心 2 近心、「よく後ろ」＝6 うしろ。後ろに部位の言葉や番が続く「後」は5
+const BOP_AFTER5 = /^\s*(?:後|うしろ|ウシロ|遠|返|延|円|炎|園|栄|近|禁|勤|金|謹|参|前|まえ|番|ばん|晩|中|なか)/;
+const bopBack = (raw) => raw.replace(/午後/g, '5 後').replace(/よく(?=\s*(?:後|うしろ|遠心|返信|近心|禁止|前|まえ))/g, '6')
+  .replace(/([1-8])\s*円(?![新信心神身真進伸鍼震])/g, '$1 遠心 ')
+  .replace(/後(?!ろ)/g, (m, off, str) => (/[上下]\s*$/.test(str.slice(0, off)) || BOP_AFTER5.test(str.slice(off + 1)) ? ' 5 ' : ' 遠心 '));
 function handleBopSpeech(raw, provisional, dry) {
   const toks = tokenizeSpeech(bopBack(raw));
   if (provisional && (!toks.length || toks.some((t) => ['undo', 'stop'].includes(t.type)))) return null;
