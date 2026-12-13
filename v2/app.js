@@ -4131,7 +4131,8 @@ async function showPaperList() {
         <h2>新しく取り込む</h2>
         <p class="sub">紙のチャートを撮影して、<b>最新の1回だけ</b>を取り込みます。紙と同じ並びの表で確かめてから登録します。登録すると、カルテ番号の患者に検査が追加されます（いない患者は「No.番号」の名前で新しく作ります）。</p>
         <div class="row-tools">
-          <label class="btn primary big">📷 撮影する・写真を選ぶ<input type="file" id="pphoto" class="vh" accept="image/*" capture="environment"></label>
+          <label class="btn primary big">📷 撮影する<input type="file" id="pphoto" class="vh" accept="image/*" capture="environment"></label>
+          <label class="btn primary big">🖼 写真を選ぶ<input type="file" id="pphotoPick" class="vh" accept="image/*"></label>
           <button class="btn primary big" id="pclip">📋 コピーした内容で読み込む</button>
           <label class="btn">読み取り済みのファイルを読み込む<input type="file" id="pfile" class="vh" accept="application/json,.json,text/plain,.txt"></label>
           <button class="btn" id="ppaste">貼り付けで読み込む</button>
@@ -4140,7 +4141,7 @@ async function showPaperList() {
       </section>
       <section class="card list">${drafts.length ? drafts.map(row).join('') : '<p class="empty">まだ取り込み中のものはありません</p>'}</section>
     </main>`;
-  $('#pphoto').onchange = async (e) => {
+  $('#pphoto').onchange = $('#pphotoPick').onchange = async (e) => {
     const f = e.target.files[0];
     e.target.value = '';
     if (!f) return;
@@ -4213,7 +4214,8 @@ async function showPaperDraft(id) {
     <header class="bar paperbar"><button class="btn ghost" id="pback">‹ 取り込み一覧</button>
       <label class="hfield"><span class="wlab">カルテ番号 </span>No.<input id="pno" value="${esc(d.chartNo)}" inputmode="numeric" autocomplete="off" placeholder="例：3927"></label>
       <span class="sub" id="pmatch"></span><div class="grow"></div><span class="brk"></span>
-      <label class="btn">${d.photo ? '写真<span class="wlab">を差し替え</span>' : '📷 写真<span class="wlab">を付ける</span>'}<input type="file" id="pphoto2" class="vh" accept="image/*" capture="environment"></label>
+      <label class="btn">📷 撮影<span class="wlab">${d.photo ? 'し直す' : 'する'}</span><input type="file" id="pphoto2" class="vh" accept="image/*" capture="environment"></label>
+      <label class="btn">🖼 <span class="wlab">写真を</span>選ぶ<input type="file" id="pphoto2Pick" class="vh" accept="image/*"></label>
       ${d.photo ? `<button class="btn${d.source === 'ai' ? '' : ' primary'}" id="pai">🤖 ${d.source === 'ai' ? 'AIで読み直す' : 'AIで読み取る'}</button>` : ''}
       ${d.aiYen ? `<span class="sub pcost">${aiCostOf(d)}</span>` : ''}
       ${gearBtn(false)}
@@ -4235,7 +4237,7 @@ async function showPaperDraft(id) {
   };
   $('#preg').onclick = () => paperRegister();
   if ($('#pai')) $('#pai').onclick = () => paperReadAI(d);
-  $('#pphoto2').onchange = async (e) => {
+  $('#pphoto2').onchange = $('#pphoto2Pick').onchange = async (e) => {
     const f = e.target.files[0];
     e.target.value = '';
     if (!f) return;
