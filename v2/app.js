@@ -954,6 +954,7 @@ function refresh() {
   }
   $('#stats').innerHTML = statsHTML(calcStats(ed.exam)) + diffNote;
   $('#pad').innerHTML = padHTML();
+  bindPlCross(); // プラークの十字（押す・なぞる）
   ed.flash = '';
   if (voice.on) renderVoice(); // 帯の「次」の場所を合わせる
   paintMarks();
@@ -1191,13 +1192,13 @@ function padHTML() {
     // まとめて：① 面を選ぶ → ② 範囲を押すと、その範囲に付く（全部付いていれば外れる）。2026-12-12 利用者の選択（案2-B）
     const fb = (v, l, area) => `<button class="tool${faceOn(v) ? ' on' : ''}" data-face="${v}" style="grid-area:${area}">${l}</button>`;
     const rb = (v, area) => `<button class="tool rng" data-range="${v}" style="grid-area:${area}">${PL_RANGES.find(([k]) => k === v)[1]}</button>`;
-    body = `<div class="pad-status">${flashHTML()}<span>まとめて：<strong>① 面を選ぶ → ② 範囲を押すと付く</strong></span>
-        <span class="tip">もう全部付いている範囲は、押すと外れます。1か所ずつはチャートの三角をタップ。歯番号をタップでその歯の4面を切り替え</span></div>
+    body = `<div class="pad-status">${flashHTML()}<span>まとめて：<strong>① 面を選ぶ → ② 押す・なぞると付く</strong></span>
+        <span class="tip">かたまりを押す・なぞると、指を離したときに付きます（前歯＝1〜3、臼歯＝4〜8）。もう全部付いている所は外れます</span></div>
       <div class="plgrid">
         <span class="blab" style="grid-area:lf">①面</span>
-        ${fb('md', '近遠心', 'md')}${fb('b', '頬側', 'b')}${fb('l', '舌側', 'l')}${fb('m', '近心', 'm')}${fb('d', '遠心', 'd')}
+        ${fb('md', '近遠心', 'md')}${fb('b', '頬側', 'b')}${fb('l', '舌側', 'l')}
         <span class="blab" style="grid-area:lr">②範囲</span>
-        ${rb('1', 'ru')}${rb('2', 'lu')}${rb('U', 'u')}${rb('4', 'rl')}${rb('3', 'll')}${rb('L', 'dd')}${rb('all', 'al')}
+        ${plCrossHTML()}${rb('all', 'al')}
       </div>
       <div class="plfoot">
         ${hasPlaque(ed.exam) ? '' : `<button class="tool${plaqueNone(ed.exam) ? ' on' : ''}" data-act="pcrnone">${plaqueNone(ed.exam) ? '✓ 付着なし（PCR 0%）' : '付着なし（PCR 0%）'}</button>`}
@@ -1261,17 +1262,65 @@ function fillEmptyPPD() {
   ed.undo = { kind: 'ppd', filled };
   ed.flash = `空欄 ${filled.length}${unitOf(ed.exam)}に${ed.bulkVal}を入れました。深い所をタップして直してください`;
 }
-// on が null なら：選んだ面がその範囲に全部付いて（確定して）いれば外し、そうでなければ付ける
-function applyPlaque(on) {
+// ② 範囲：十字に8つのかたまり（右上臼歯・右上前歯｜左上前歯・左上臼歯／右下臼歯・右下前歯｜左下前歯・左下臼歯。前歯＝1〜3、臼歯＝4〜8。2026-12-13 利用者の案）
+// 押す＝そのかたまり、なぞる＝通ったかたまり全部。指を離すと付く
+const PL_SEGS = [['1p', '1a', '2a', '2p'], ['4p', '4a', '3a', '3p']];
+const segTeeth = (sg) => { const q = +sg[0], ns = sg[1] === 'a' ? [1, 2, 3] : [4, 5, 6, 7, 8]; return ns.map((n) => q * 10 + n); };
+const segName = (sg) => `${QNAME[sg[0]]}${sg[1] === 'a' ? '前歯' : '臼歯'}`;
+function plCrossHTML() {
+  const seg = (sg) => {
+    const right = sg[0] === '1' || sg[0] === '4', up = sg[0] === '1' || sg[0] === '2', ant = sg[1] === 'a';
+    return `<i data-pls="${sg}" class="${ant ? 'ant' : 'post'} ${up ? 'up' : 'lo'} ${right ? 'rt' : 'lt'}"><span>${ant ? '前歯' : '臼歯'}</span></i>`;
+  };
+  // 見出しは外に：上あごは上、下あごは下、患者の右は画面の左、左は画面の右（2026-12-13 利用者の選択：案E）
+  const head = '<em class="ax" style="grid-area:1/1/2/-1">上</em><em class="ay" style="grid-area:2/1/4/2">右</em><em class="ay" style="grid-area:2/7/4/8">左</em><em class="ax" style="grid-area:4/1/5/-1">下</em>';
+  return `<div class="plcross" id="plcross" style="grid-area:cx">${head}${PL_SEGS.map((row) => `${seg(row[0])}${seg(row[1])}<span class="mid"></span>${seg(row[2])}${seg(row[3])}`).join('')}</div>`;
+}
+// 選んだ歯の呼び方：ブロック・あご・全顎と同じならその名前、1本なら歯の名前、ほかは本数
+function plRangeName(teeth) {
+  const T = ed.exam.teeth, key = (xs) => xs.filter((t) => !T[t].missing).sort().join(',');
+  const k = key(teeth), hit = PL_RANGES.find(([v]) => key(plTeeth(v)) === k);
+  const sg = PL_SEGS.flat().find((x) => key(segTeeth(x)) === k);
+  return hit ? hit[1] : sg ? segName(sg) : teeth.length === 1 ? toothName(teeth[0]) : `選んだ${teeth.length}歯`;
+}
+function bindPlCross() {
+  const box = $('#plcross');
+  if (!box) return;
+  let sel = null;
+  const add = (el) => {
+    if (!el || !box.contains(el)) return;
+    for (const t of segTeeth(el.dataset.pls)) if (!ed.exam.teeth[t].missing) sel.add(t);
+    el.classList.add('sel');
+  };
+  const at = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-pls]');
+  box.onpointerdown = (e) => {
+    e.preventDefault();
+    if (!ed.plFaces.size) { ed.flash = '先に ①面 を選んでください'; refresh(); return; }
+    sel = new Set();
+    try { box.setPointerCapture(e.pointerId); } catch { /* なし */ }
+    add(at(e));
+  };
+  box.onpointermove = (e) => { if (sel) add(at(e)); };
+  const end = () => {
+    if (!sel) return;
+    const teeth = [...sel]; sel = null;
+    if (teeth.length) applyPlaque(null, teeth);
+    refresh();
+  };
+  box.onpointerup = end;
+  box.onpointercancel = () => { sel = null; refresh(); };
+}
+// on が null なら：選んだ面がその範囲に全部付いて（確定して）いれば外し、そうでなければ付ける。list があればその歯（十字で選んだ歯）
+function applyPlaque(on, list) {
   const T = ed.exam.teeth;
-  const teeth = plTeeth(ed.plRange).filter((t) => !T[t].missing);
+  const teeth = (list || plTeeth(ed.plRange)).filter((t) => !T[t].missing);
   if (on == null) on = !teeth.every((t) => [...ed.plFaces].every((f) => T[t].pl[f] && !isCarried(ed.exam, 'pl', t, f)));
   const before = teeth.map((t) => [t, { ...T[t].pl }]);
   const carryPl = { ...((ed.exam.carry || {}).pl || {}) };
   for (const t of teeth) for (const f of ed.plFaces) { T[t].pl[f] = on; unCarry(ed.exam, 'pl', t, f); }
   ed.undo = { kind: 'pl', before, pcrNone: plaqueNone(ed.exam), carryPl };
   if (on) ed.exam.pcrNone = false;
-  const range = PL_RANGES.find(([v]) => v === ed.plRange)[1];
+  const range = list ? plRangeName(teeth) : PL_RANGES.find(([v]) => v === ed.plRange)[1];
   const faces = PL_FACES.filter(([v]) => ed.plFaces.has(v)).map(([, l]) => l).join('・');
   ed.flash = `${range}の${faces}を${on ? '付けました' : '外しました'}（${teeth.length}歯）`;
 }

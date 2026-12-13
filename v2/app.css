@@ -295,8 +295,19 @@ dialog.closable .dlg-body > h2:first-child { padding-right: 46px; }
 .blab { width: 34px; font-size: 13px; font-weight: 700; color: var(--sub); text-align: center; }
 .tool.apply:not(:disabled) { background: var(--plaque); border-color: var(--plaque); color: #fff; }
 /* プラークのまとめて入力：①面（左）→ ②範囲（右、口の中と同じ並び）。範囲を押すと付く */
-.plgrid { display: grid; gap: 8px; margin-top: 6px; grid-template-columns: 40px 1.2fr 1fr 1fr 14px 40px 1fr 1fr 1fr 1.2fr;
-  grid-template-areas: 'lf md b m sp lr ru lu u al' 'lf md l d sp lr rl ll dd al'; }
+.plgrid { display: grid; gap: 8px; margin-top: 6px; grid-template-columns: 36px 1.2fr 1fr 10px 36px 6fr 64px;
+  grid-template-areas: 'lf md b sp lr cx al' 'lf md l sp lr cx al'; }
+/* ② 範囲：十字に8つのかたまり（臼歯は広く、前歯は狭く）。見出しは外に（上・下＝上と下、右・左＝横）。押す・なぞる（指を離すと付く） */
+.plcross { display: grid; grid-template-columns: 18px 5fr 3fr 4px 3fr 5fr 18px; grid-template-rows: 13px 1fr 1fr 13px; gap: 4px 6px; padding: 0 2px;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  background: linear-gradient(#64748b, #64748b) center / calc(100% - 56px) 3px no-repeat; }
+.plcross i { display: flex; align-items: center; justify-content: center; font-style: normal; font-weight: 700; font-size: 15px; min-height: 40px; cursor: pointer;
+  color: #4c1d95; padding: 0 4px; border: 2px solid #a78bfa; border-radius: 12px; background: #fff; }
+.plcross i.up { background: #f5f3ff; }
+.plcross i.sel { background: var(--plaque); border-color: var(--plaque); color: #fff; }
+.plcross .mid { background: #64748b; border-radius: 2px; }
+.plcross em { font-style: normal; font-weight: 800; color: #6d28d9; font-size: 13px; display: flex; align-items: center; justify-content: center; }
+.plcross em.ax { min-height: 13px; font-size: 12px; }
 .plgrid .blab { width: auto; align-self: center; }
 .plgrid .tool { min-height: 46px; }
 .plgrid .tool[data-face="md"] { font-size: 17px; }
@@ -304,7 +315,9 @@ dialog.closable .dlg-body > h2:first-child { padding-right: 46px; }
 .plfoot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
 @media (max-width: 600px) { /* iPhone 縦：面を上、範囲を下に */
   .plgrid { gap: 5px; grid-template-columns: 34px 1fr 1fr 1fr 1fr;
-    grid-template-areas: 'lf md md b l' 'lf md md m d' 'lr ru lu u al' 'lr rl ll dd al'; }
+    grid-template-areas: 'lf md md b b' 'lf md md l l' 'cx cx cx cx cx' 'al al al al al'; }
+  .plgrid .blab[style*="lr"] { display: none; }
+  .plcross i { font-size: 12px; min-height: 50px; padding: 0 2px; }
   .plgrid .tool { min-height: 38px; padding: 0 2px; }
   .plgrid .blab { font-size: 11px; }
 }
@@ -534,6 +547,8 @@ i.dif.dn { color: #2563eb; }
   .keys.n7 { grid-template-columns: repeat(7, 1fr); }
   .plgrid .tool { min-height: 36px; }
   .plgrid { gap: 5px; }
+  .plgrid { grid-template-columns: 28px 1.1fr 1fr 4px 28px 7fr 52px; }
+  .plcross i { min-height: 38px; font-size: 13px; }
   .tab { min-height: 30px; }
   .areamap { gap: 6px; }
   .area { min-height: 24px; font-size: 13px; }
