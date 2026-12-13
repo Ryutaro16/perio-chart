@@ -2426,6 +2426,7 @@ function readNumbers(s) {
 
 function tokenizeSpeech(raw) {
   let s = stripChatter(raw.normalize('NFKC'));
+  for (const f of myFixList()) if (f.from) s = s.replace(myFixRe(f.from), f.to); // 自分で登録した読み替え（端末ごと。アプリの読み替えより先）
   for (const [re, to] of SPEECH_FIX) s = s.replace(re, to);
   s = s.replace(/(右上|左上|右下|左下|頬側|口蓋側|舌側|近心|遠心|中央|全部|プラス|マイナス|排膿)/g, ' $1 '); // 言葉の区切りをはっきりさせる
   s = readNumbers(s);
@@ -3866,6 +3867,102 @@ function leaveSettings() {
   if (f.name === 'paperdraft') return showPaperDraft(f.id);
   showList();
 }
+// 5 自分の読み替え（2026-12-13）：聞き取りの記録の × と「正しくは」から、2回以上出た聞き違いを候補にし、本人が登録する。辞書は端末ごとに1つ（settings.myFix）
+let myFixTrial = null; // 候補を試すあいだだけ、辞書の代わりに使う
+const myFixList = () => myFixTrial || settings.myFix || [];
+const MYFIX_MIN = 2;
+const myFixReCache = new Map();
+const myFixRe = (from) => { // 文字の間に空白が入っていても合うように
+  if (!myFixReCache.has(from)) myFixReCache.set(from, new RegExp([...from].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*'), 'g'));
+  return myFixReCache.get(from);
+};
+const vlogToks = (raw, mode) => JSON.stringify(tokenizeSpeech(mode === '出血' ? bopBack(raw) : raw).map((t) => { const { label, ...x } = t; return x; }));
+// 「正しくは」はかなで書かれることが多い（「きんしん」「みぎうえ6」）ので、言葉にそろえてから比べる
+const KANA_TERM = [['こうがいそく', '口蓋側'], ['きょうそく', '頬側'], ['ぜっそく', '舌側'], ['きんしん', '近心'], ['えんしん', '遠心'], ['ちゅうおう', '中央'],
+  ['みぎうえ', '右上'], ['ひだりうえ', '左上'], ['みぎした', '右下'], ['ひだりした', '左下'], ['うしろ', '遠心'], ['まんなか', '中央'], ['ばん', '番'], ['はいのう', '排膿'], ['ぷらす', 'プラス'], ['まいなす', 'マイナス'],
+  ['いち', '1'], ['なな', '7'], ['はち', '8'], ['さん', '3'], ['よん', '4'], ['ろく', '6'], ['ご', '5'], ['に', '2']];
+function correctToTerms(t) {
+  let s = String(t || '').normalize('NFKC');
+  for (const [k, v] of KANA_TERM) s = s.split(k).join(v);
+  return s;
+}
+// 聞き取った言葉と正しくはを比べ、違う所を1つだけ取り出す（前後の同じ部分を外す）。短すぎるときは前後1文字ずつ広げる
+function fixDiff(heard, right) {
+  const a = stripChatter(String(heard || '').normalize('NFKC')).replace(/[\s、。,.・]/g, ''), b = correctToTerms(right).replace(/[\s、。,.・]/g, '');
+  if (!a || !b || a === b) return null;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  let j = 0;
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j] === b[b.length - 1 - j]) j++;
+  let from = a.slice(i, a.length - j), to = b.slice(i, b.length - j);
+  if (!from || !to) return null; // 抜けた言葉・余計な言葉は、読み替えでは直せない
+  if (/^[\d\s]+$/.test(from) && /^[\d\s]+$/.test(to)) return null; // 数字の聞き違い（8→3）は読み替えにしない（深さの値を変えてしまう）
+  if (from.length < 2) { const pre = i > 0 ? a[i - 1] : '', post = j > 0 ? a[a.length - j] : ''; from = pre + from + post; to = pre + to + post; }
+  if (from.length < 2 || from.length > 8 || to.length > 8 || /^\d+$/.test(from) || /[ぁ-ゖ]{3,}/.test(to)) return null; // to にかなが続く＝メモ書き（「…なのに7近心に入ってた」） // 1文字・長すぎる・数字だけは、ほかの言葉を壊しやすい
+  return { from, to };
+}
+// 候補：× で正しくはのある行から。今の読み替えで直っている・登録済み・外した ものは出さない
+function myFixCandidates(log = voice.log) {
+  const by = new Map(), mine = myFixList(), no = settings.myFixNo || [];
+  for (const l of log) {
+    if (l.ok !== false || !l.correct) continue;
+    if (vlogToks(l.raw, l.mode) === vlogToks(correctToTerms(l.correct), l.mode)) continue;
+    const d = fixDiff(l.raw, l.correct);
+    if (!d || mine.some((f) => f.from === d.from) || no.includes(d.from)) continue;
+    const key = `${d.from}→${d.to}`, c = by.get(key) || { ...d, n: 0, dates: [] };
+    c.n++;
+    const day = String(l.time || '').replace(/\s.*$/, '');
+    if (!c.dates.includes(day)) c.dates.push(day);
+    by.set(key, c);
+  }
+  return [...by.values()].filter((c) => c.n >= MYFIX_MIN).sort((a, b) => b.n - a.n).map((c) => ({ ...c, ...myFixCheck(c, log) }));
+}
+// 登録したらどうなるかを、端末の中の記録全部で試す：× の行が正しくはどおりになる数・○（そのまま入った）の行で読み取りが変わってしまう数
+function myFixCheck(c, log = voice.log) {
+  const base = settings.myFix || [];
+  let fixed = 0, broke = 0;
+  for (const l of log) {
+    if (!l.raw || !myFixRe(c.from).test(l.raw.normalize('NFKC'))) continue;
+    myFixRe(c.from).lastIndex = 0;
+    const before = vlogToks(l.raw, l.mode);
+    myFixTrial = [...base, { from: c.from, to: c.to }];
+    let after;
+    try { after = vlogToks(l.raw, l.mode); } finally { myFixTrial = null; }
+    if (before === after) continue;
+    if (l.ok === false && l.correct) { if (after === vlogToks(correctToTerms(l.correct), l.mode)) fixed++; }
+    else if (l.ok === true || (!WARN_RE.test(l.result || '') && !l.fixed)) broke++;
+  }
+  return { fixed, broke };
+}
+const ds0 = (data) => data.settings || {};
+function myFixHTML() {
+  const mine = settings.myFix || [], cands = myFixCandidates();
+  const item = (f, btns, note) => `<div class="mfx"><span class="mfrom">${esc(f.from)}</span>→<span class="mto">${esc(f.to)}</span>${btns}${note ? `<small>${note}</small>` : ''}</div>`;
+  return `<h3 class="costh">自分の読み替え</h3><p class="sub">× を付けて「正しくは」を書いた行から、${MYFIX_MIN}回以上出た聞き違いを候補にします。登録すると、この端末の音声入力だけに効きます（いつでもやめられます）。</p>
+    ${cands.length ? cands.map((c, i) => item(c, `<button class="btn primary sm" data-mfadd="${i}">登録する</button><button class="btn sm" data-mfno="${i}">候補から外す</button>`,
+      `×が${c.n}回（${c.dates.map((d) => d.replace(/^\d+\//, '')).join('・')}）。登録すると記録の${c.fixed}件が正しくなり${c.broke ? `、<b class="ng">今まで入っていた${c.broke}件の読み取りが変わります（よく確かめて）</b>` : '、今まで入っていた行は変わりません'}`)).join('')
+      : '<p class="sub">今は候補がありません。</p>'}
+    ${mine.length ? `<p class="mfh">登録した読み替え（${mine.length}）</p>${mine.map((f, i) => item(f, `<button class="btn sm" data-mfdel="${i}">やめる</button>`, '')).join('')}` : ''}`;
+}
+function bindMyFix(redo) {
+  const cands = myFixCandidates();
+  document.querySelectorAll('[data-mfadd]').forEach((b) => (b.onclick = async () => {
+    const c = cands[+b.dataset.mfadd];
+    if (c.broke && !(await askConfirm(`「${c.from}」→「${c.to}」を登録すると、今まで正しく入っていた${c.broke}件の読み取りが変わります。登録しますか？`))) return;
+    settings.myFix = [...(settings.myFix || []), { from: c.from, to: c.to, at: Date.now() }];
+    await saveSettings(); redo();
+  }));
+  document.querySelectorAll('[data-mfno]').forEach((b) => (b.onclick = async () => {
+    settings.myFixNo = [...(settings.myFixNo || []), cands[+b.dataset.mfno].from];
+    await saveSettings(); redo();
+  }));
+  document.querySelectorAll('[data-mfdel]').forEach((b) => (b.onclick = async () => {
+    const f = settings.myFix[+b.dataset.mfdel];
+    if (!(await askConfirm(`読み替え「${f.from}」→「${f.to}」をやめますか？`))) return;
+    settings.myFix = settings.myFix.filter((_, i) => i !== +b.dataset.mfdel);
+    await saveSettings(); redo();
+  }));
+}
 // 6 聞き取りの成績：週（月曜から）ごとに、話した回数（声かけ・会話は除く）・そのまま入った・入らなかった・あとで直した・×（2026-12-13）
 function vlogWeekly(log = voice.log, weeks = 6) {
   const by = new Map();
@@ -3902,6 +3999,7 @@ function vlogSettingsInner() {
     <p class="vlogsum">${n ? `${n}件（${esc(first)} から）　<b class="ng">× ${ng}</b>　あとで直した ${fx}` : 'まだ記録がありません'}</p>
     <div class="row-tools"><button class="btn primary" id="vsExport" ${n ? '' : 'disabled'}>記録を書き出す</button><button class="btn" id="vsShow">記録を見る</button><button class="btn" id="vsClear" ${n ? '' : 'disabled'}>記録を消す</button></div>
     ${vlogWeeklyHTML()}
+    ${myFixHTML()}
     <h3 class="costh">読み上げテスト</h3><p class="sub">お題を読み上げて、正しく聞き取れるかを確かめます。結果は別に記録され、テストの画面から書き出せます。</p><button class="btn" id="vtOpen">読み上げテストを開く</button>`;
 }
 function bindVlogSettings() {
@@ -3909,6 +4007,7 @@ function bindVlogSettings() {
   if (!box) return;
   const redo = () => { box.innerHTML = `<h2>音声入力の記録（分析用）</h2>${vlogSettingsInner()}`; bindVlogSettings(); };
   $('#vsExport').onclick = exportVoiceLog;
+  bindMyFix(redo);
   $('#vsShow').onclick = () => { showVoiceLog(); const d = $('#dlg'); if (d) d.addEventListener('close', redo, { once: true }); };
   $('#vsClear').onclick = async () => { if (await clearVoiceLog()) redo(); };
   $('#vtOpen').onclick = showVoiceTest;
@@ -4037,6 +4136,11 @@ async function importBackup(file) {
     }
   }
   if (!settings.clinicName && data.settings && data.settings.clinicName) { settings.clinicName = data.settings.clinicName; await saveSettings(); }
+  if (Array.isArray(ds0(data).myFix) && ds0(data).myFix.length) {
+    const list = [...(settings.myFix || [])];
+    for (const f of ds0(data).myFix) { const i = list.findIndex((x) => x.from === f.from); if (i >= 0) list[i] = f; else list.push(f); }
+    settings.myFix = list; await saveSettings();
+  }
   // 検査者と測る順番。この端末にまだ何もなければそのまま、あれば聞いてから（同じ人は置き換え、この端末にだけいる人は残す）
   const ds = data.settings || {}, dsEx = Array.isArray(ds.examiners) ? ds.examiners : [];
   let exNote = '';

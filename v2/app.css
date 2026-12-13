@@ -894,3 +894,13 @@ body.pr-portrait #print .chart i.dif { font-size: 6pt; }
 .vweek th { font-size: 12px; color: #64748b; font-weight: 600; }
 .vweek td b { color: #0f766e; }
 .vweek td small { color: #94a3b8; }
+
+/* 設定：自分の読み替え */
+.mfx { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px 10px; margin: 6px 0; background: #fff; }
+.mfx .mfrom { background: #fee2e2; border-radius: 6px; padding: 0 6px; }
+.mfx .mto { background: #dcfce7; border-radius: 6px; padding: 0 6px; font-weight: 700; }
+.mfx .btn { margin-left: auto; padding: 5px 12px; font-size: 14px; }
+.mfx .btn + .btn { margin-left: 0; }
+.mfx small { flex-basis: 100%; color: #64748b; font-size: 12px; }
+.mfx small b.ng { color: #c2410c; }
+.mfh { font-weight: 700; margin: 10px 0 2px; }
