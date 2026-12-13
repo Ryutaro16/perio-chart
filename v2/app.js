@@ -288,7 +288,7 @@ function pcrSVG(t, th, ex) {
   const up = isUpper(t), r = isPtRight(t);
   const map = { top: up ? 'b' : 'l', bottom: up ? 'l' : 'b', left: r ? 'd' : 'm', right: r ? 'm' : 'd' };
   const pts = { top: '0,0 30,0 15,15', bottom: '0,30 30,30 15,15', left: '0,0 0,30 15,15', right: '30,0 30,30 15,15' };
-  return `<svg class="pcrsvg" viewBox="0 0 30 30">${Object.keys(pts).map((p) => {
+  return `<svg class="pcrsvg" viewBox="0 0 30 30"${ex ? ' preserveAspectRatio="none"' : ''}>${Object.keys(pts).map((p) => {
     const s = map[p];
     return `<polygon points="${pts[p]}" data-t="${t}" data-surf="${s}" class="${th.pl[s] ? 'on' : ''}${ex && isCarried(ex, 'pl', t, s) ? ' c' : ''}"/>`;
   }).join('')}</svg>`;
@@ -885,6 +885,7 @@ async function openEditor(examId) {
   loadZoom(); zm.smooth = false; zm.touching = false;
   voice.marks = null; voice.recent = null; // 前の検査で光らせた印・最近の入力を持ち越さない
   setupChartZoom();
+  if (!$('#chart').plBound) { setupPlChartPaint(); $('#chart').plBound = true; } // チャートの枠ごとに1回だけ
   refresh();
   zm.smooth = true;
 }
@@ -897,7 +898,7 @@ async function finishCheck(ex) {
   if (ppdLeft) gaps.push(['ppd', `ポケット：<b>${ppdLeft}${isBasic(ex) ? '歯' : '部位'}</b>が未入力`]);
   const mobLeft = present.filter((t) => T[t].mob == null).length;
   if (mobLeft) gaps.push(['mob', `動揺度：<b>${mobLeft}歯</b>が未入力`]);
-  if (!isBasic(ex) && !hasPlaque(ex) && !plaqueNone(ex)) gaps.push(['pcr', 'プラーク：未入力（付いていなければ「付着なし」）']);
+  if (!isBasic(ex) && !hasPlaque(ex) && !plaqueNone(ex)) gaps.push(['pcr', 'プラーク：未入力（付いていなければ、プラークのタブを開くと 0%）']);
   const carried = carriedCount(ex);
   if (carried) gaps.push(['carry', `前回から引き継いで<b>まだ確定していない値が${carried}か所</b>（薄い色の値）`]);
   if (!ex.examiner) gaps.push(['by', '検査者が未入力']);
@@ -935,6 +936,18 @@ function refresh() {
   if (!voice.prov) checkVoiceFixes(); // 仮入力のあいだは確定してから判断する
   const m = ed.mode;
   if (m === 'pcr' && !isBasic(ed.exam) && !hasPlaque(ed.exam) && !plaqueNone(ed.exam)) { ed.exam.pcrNone = true; touch(false); } // プラークのタブを開いたら「調べた」扱い（付いていなければ PCR 0%）
+  drawChart();
+  $('#pad').innerHTML = padHTML();
+  bindPlCross(); // プラークの十字（押す・なぞる）
+  ed.flash = '';
+  if (voice.on) renderVoice(); // 帯の「次」の場所を合わせる
+  paintMarks();
+  followCursor();
+}
+// チャートと上の集計だけを描き直す（なぞっている途中は下の入力欄を作り直さない）
+function drawChart() {
+  const m = ed.mode;
+  $('#chart').classList.toggle('plpaint', m === 'pcr' && ed.plFaces.size > 0); // 面を選んでいるときはプラークの段をなぞれる（チャートは動かない）
   $('#chart').innerHTML = chartHTML(ed.exam, {
     cursor: m === 'ppd' ? ed.seq[ed.cur] : null,
     toothSel: m === 'ppd' && voice.on && voice.toothSel ? voice.toothSel : null,
@@ -954,12 +967,6 @@ function refresh() {
     }
   }
   $('#stats').innerHTML = statsHTML(calcStats(ed.exam)) + diffNote;
-  $('#pad').innerHTML = padHTML();
-  bindPlCross(); // プラークの十字（押す・なぞる）
-  ed.flash = '';
-  if (voice.on) renderVoice(); // 帯の「次」の場所を合わせる
-  paintMarks();
-  followCursor();
 }
 
 /* ---------- チャートの拡大（画面全体は拡大しない。チャートの中だけ、ピンチとボタンで） ----------
@@ -1194,10 +1201,10 @@ function padHTML() {
     const fb = (v, l, area) => `<button class="tool${faceOn(v) ? ' on' : ''}" data-face="${v}" style="grid-area:${area}">${l}</button>`;
     const rb = (v, area) => `<button class="tool rng" data-range="${v}" style="grid-area:${area}">${PL_RANGES.find(([k]) => k === v)[1]}</button>`;
     body = `<div class="pad-status">${flashHTML()}<span>まとめて：<strong>① 面を選ぶ → ② 押す・なぞると付く</strong></span>
-        <span class="tip">かたまりを押す・なぞると、指を離したときに付きます（前歯＝1〜3、臼歯＝4〜8）。もう全部付いている所は外れます</span></div>
+        <span class="tip">かたまりやチャートのプラークの段をなぞると、その場で付きます（前歯＝1〜3、臼歯＝4〜8）。付いている所からは外れます</span></div>
       <div class="plgrid${ed.plFaces.size ? '' : ' nofc'}">
         <span class="blab" style="grid-area:lf">①面</span>
-        ${fb('md', '近遠心', 'md')}${fb('b', '頬側', 'b')}${fb('l', '舌側', 'l')}
+        ${fb('md', '近遠心', 'md')}${fb('m', '近心', 'm')}${fb('d', '遠心', 'd')}${fb('b', '頬側', 'b')}${fb('l', '舌側', 'l')}
         <span class="blab" style="grid-area:lr">②範囲</span>
         ${plCrossHTML()}${rb('all', 'al')}
       </div>
@@ -1211,7 +1218,7 @@ function padHTML() {
 
 // プラークの範囲ボタン（歯列の位置どおり：上段 右上・左上・全顎、下段 右下・左下）
 // 面のボタンの「選んでいる」表示。近遠心は近心と遠心の両方を選んでいるとき
-const faceOn = (v) => (v === 'md' ? ed.plFaces.has('m') && ed.plFaces.has('d') : ed.plFaces.has(v));
+const faceOn = (v) => (v === 'md' ? ed.plFaces.has('m') && ed.plFaces.has('d') : v === 'm' ? ed.plFaces.has('m') && !ed.plFaces.has('d') : v === 'd' ? ed.plFaces.has('d') && !ed.plFaces.has('m') : ed.plFaces.has(v));
 const plTeeth = (r) => ALL.filter((t) => r === 'all' || (r === 'U' ? isUpper(t) : r === 'L' ? !isUpper(t) : String(quad(t)) === r));
 // 引き継ぎ中の印（出血・排膿・プラーク）は、1回目のタップで「確定」、2回目から付け外し
 function tapFlag(type, t, k, holder) {
@@ -1292,29 +1299,72 @@ function plRangeName(teeth) {
 function bindPlCross() {
   const box = $('#plcross');
   if (!box) return;
-  let sel = null;
-  const add = (el) => {
-    if (!el || !box.contains(el)) return;
-    for (const t of segTeeth(el.dataset.pls)) if (!ed.exam.teeth[t].missing) sel.add(t);
-    el.classList.add('sel');
-  };
   const at = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-pls]');
+  const add = (el) => {
+    if (!el || !box.contains(el) || !plp) return;
+    el.classList.add('sel');
+    if (plPaint(segTeeth(el.dataset.pls))) plLive();
+  };
   box.onpointerdown = (e) => {
     e.preventDefault();
     if (!ed.plFaces.size) { ed.flash = '先に ①面 を選んでください'; refresh(); return; }
-    sel = new Set();
+    plPaintStart('seg');
     try { box.setPointerCapture(e.pointerId); } catch { /* なし */ }
     add(at(e));
   };
-  box.onpointermove = (e) => { if (sel) add(at(e)); };
-  const end = () => {
-    if (!sel) return;
-    const teeth = [...sel]; sel = null;
-    if (teeth.length) applyPlaque(null, teeth);
-    refresh();
+  box.onpointermove = (e) => { if (plp && plp.src === 'seg') add(at(e)); };
+  box.onpointerup = box.onpointercancel = () => { if (plp && plp.src === 'seg') plPaintEnd(); };
+}
+// なぞるとその場で付ける・外す（2026-12-13 利用者の依頼）。付けるか外すかは最初に触った所で決める（そこに選んだ面が全部付いていれば外す）。取り消しはなぞり1回分まとめて
+let plp = null;
+function plPaintStart(src) { plp = { src, on: null, before: new Map(), done: new Set(), pcrNone: plaqueNone(ed.exam), carryPl: { ...((ed.exam.carry || {}).pl || {}) } }; }
+function plPaint(list) {
+  const T = ed.exam.teeth;
+  const teeth = list.filter((t) => !T[t].missing && !plp.done.has(t));
+  if (!teeth.length) return false;
+  if (plp.on == null) plp.on = !teeth.every((t) => [...ed.plFaces].every((f) => T[t].pl[f] && !isCarried(ed.exam, 'pl', t, f)));
+  for (const t of teeth) {
+    plp.done.add(t); plp.before.set(t, { ...T[t].pl });
+    for (const f of ed.plFaces) { T[t].pl[f] = plp.on; unCarry(ed.exam, 'pl', t, f); }
+  }
+  if (plp.on) ed.exam.pcrNone = false;
+  return true;
+}
+function plLive() { // チャート・集計・PCR の文字だけ描き直す
+  touch(false); drawChart(); paintMarks();
+  const p = $('#pad .plpcr'), h = plPcrHTML();
+  if (p) p.outerHTML = h; else if (h) $('#pad .plfoot')?.insertAdjacentHTML('afterbegin', h);
+}
+function plPaintEnd() {
+  const p = plp; plp = null;
+  if (!p) return;
+  if (!p.done.size) return refresh();
+  ed.undo = { kind: 'pl', before: [...p.before], pcrNone: p.pcrNone, carryPl: p.carryPl };
+  const faces = PL_FACES.filter(([v]) => ed.plFaces.has(v)).map(([, l]) => l).join('・');
+  ed.flash = `${plRangeName([...p.done])}の${faces}を${p.on ? '付けました' : '外しました'}（${p.done.size}歯）`;
+  touch();
+}
+// チャートのプラークの段をなぞる（①面を選んでいるときだけ）
+function setupPlChartPaint() {
+  const ch = $('#chart');
+  const toothAt = (e) => {
+    const el = document.elementsFromPoint(e.clientX, e.clientY).find((x) => x.closest('#chart td.pcr')); // 拡大のボタンの下を通っても拾う
+    const td = el && el.closest('#chart td.pcr');
+    const p = td && (el.closest('[data-t]') || td.querySelector('[data-t]'));
+    return p ? Number(p.dataset.t) : null;
   };
-  box.onpointerup = end;
-  box.onpointercancel = () => { sel = null; refresh(); };
+  const go = (e) => { const t = toothAt(e); if (t != null && plPaint([t])) plLive(); };
+  ch.addEventListener('pointerdown', (e) => {
+    if (ed.mode !== 'pcr' || !ed.plFaces.size || !e.target.closest('td.pcr') || plp) return;
+    e.preventDefault();
+    plPaintStart('chart');
+    try { ch.setPointerCapture(e.pointerId); } catch { /* なし */ }
+    go(e);
+  });
+  ch.addEventListener('pointermove', (e) => { if (plp && plp.src === 'chart') go(e); });
+  const end = () => { if (plp && plp.src === 'chart') plPaintEnd(); };
+  ch.addEventListener('pointerup', end);
+  ch.addEventListener('pointercancel', end);
 }
 // on が null なら：選んだ面がその範囲に全部付いて（確定して）いれば外し、そうでなければ付ける。list があればその歯（十字で選んだ歯）
 function applyPlaque(on, list) {
@@ -1424,6 +1474,7 @@ function onPadTap(e) {
     if (b.dataset.face) {
       const f = b.dataset.face;
       if (f === 'md') { const on = faceOn('md'); for (const x of ['m', 'd']) if (on) ed.plFaces.delete(x); else ed.plFaces.add(x); }
+      else if (f === 'm' || f === 'd') { const o = f === 'm' ? 'd' : 'm'; if (faceOn(f)) ed.plFaces.delete(f); else { ed.plFaces.add(f); ed.plFaces.delete(o); } } // 近心・遠心は片方だけ（両方は近遠心）
       else if (ed.plFaces.has(f)) ed.plFaces.delete(f); else ed.plFaces.add(f);
       return refresh();
     }
@@ -1445,6 +1496,7 @@ function onPadTap(e) {
 
 function onChartTap(e) {
   const T = ed.exam.teeth;
+  if (ed.mode === 'pcr' && ed.plFaces.size && e.target.closest('td.pcr')) return; // 面を選んでいるときはなぞりで付けた（押した三角だけの切り替えはしない）
   ed.undo = null;
   const surf = e.target.closest('[data-surf]');
   if (surf) {

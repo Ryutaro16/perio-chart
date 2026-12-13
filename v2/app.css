@@ -295,8 +295,8 @@ dialog.closable .dlg-body > h2:first-child { padding-right: 46px; }
 .blab { width: 34px; font-size: 13px; font-weight: 700; color: var(--sub); text-align: center; }
 .tool.apply:not(:disabled) { background: var(--plaque); border-color: var(--plaque); color: #fff; }
 /* プラークのまとめて入力：①面（左）→ ②範囲（右、口の中と同じ並び）。範囲を押すと付く */
-.plgrid { display: grid; gap: 8px; margin-top: 6px; grid-template-columns: 36px 1.2fr 1fr 10px 36px 6fr 64px;
-  grid-template-areas: 'lf md b sp lr cx al' 'lf md l sp lr cx al'; }
+.plgrid { display: grid; gap: 8px; margin-top: 6px; grid-template-columns: 36px 1.1fr .9fr .9fr 10px 36px 6fr 64px;
+  grid-template-areas: 'lf md m b sp lr cx al' 'lf md d l sp lr cx al'; }
 /* ② 範囲：十字に8つのかたまり（臼歯は広く、前歯は狭く）。見出しは外に（上・下＝上と下、右・左＝横）。押す・なぞる（指を離すと付く） */
 .plcross { display: grid; grid-template-columns: 18px 5fr 3fr 4px 3fr 5fr 18px; grid-template-rows: 13px 1fr 1fr 13px; gap: 4px 6px; padding: 0 2px;
   touch-action: none; user-select: none; -webkit-user-select: none;
@@ -321,8 +321,8 @@ dialog.closable .dlg-body > h2:first-child { padding-right: 46px; }
 .plgrid.nofc .plcross { background-image: linear-gradient(#cbd5e1, #cbd5e1); }
 .plgrid.nofc .plcross .mid { background: #cbd5e1; }
 @media (max-width: 600px) { /* iPhone 縦：面を上、範囲を下に */
-  .plgrid { gap: 5px; grid-template-columns: 34px 1fr 1fr 1fr 1fr;
-    grid-template-areas: 'lf md md b b' 'lf md md l l' 'cx cx cx cx cx' 'al al al al al'; }
+  .plgrid { gap: 5px; grid-template-columns: 34px repeat(6, 1fr);
+    grid-template-areas: 'lf md md m m b b' 'lf md md d d l l' 'cx cx cx cx cx cx cx' 'al al al al al al al'; }
   .plgrid .blab[style*="lr"] { display: none; }
   .plcross i { font-size: 12px; min-height: 50px; padding: 0 2px; }
   .plgrid .tool { min-height: 38px; padding: 0 2px; }
@@ -467,6 +467,10 @@ i.dif.dn { color: #2563eb; }
 .pcrsvg { width: 34px; height: 34px; display: block; margin: auto; }
 .pcrsvg polygon { fill: #fff; stroke: #9aa5b1; stroke-width: .8; }
 .pcrsvg polygon.on { fill: var(--plaque); }
+#chart td.pcr { padding: 0; position: relative; } /* 入力画面のチャートでは図をマスいっぱいに（押しやすく）。印刷・患者画面は今までどおり */
+#chart.plpaint td.pcr { touch-action: none; } /* 面を選んでいるときはプラークの段をなぞる（チャートは動かない）。ほかの段では動かせる */
+#chart td.pcr .pcrsvg { position: absolute; inset: 1px; width: calc(100% - 2px); height: calc(100% - 2px); margin: 0; } /* マスの線のすぐ内側まで */
+.pcrsvg polygon { vector-effect: non-scaling-stroke; }
 
 @media (max-width: 900px) {
   .chart col.labc { width: 40px; }
@@ -554,7 +558,7 @@ i.dif.dn { color: #2563eb; }
   .keys.n7 { grid-template-columns: repeat(7, 1fr); }
   .plgrid .tool { min-height: 36px; }
   .plgrid { gap: 5px; }
-  .plgrid { grid-template-columns: 28px 1.1fr 1fr 4px 28px 7fr 52px; }
+  .plgrid { grid-template-columns: 28px 1fr .85fr .85fr 4px 28px 6.2fr 52px; }
   .plcross i { min-height: 38px; font-size: 13px; }
   .tab { min-height: 30px; }
   .areamap { gap: 6px; }
