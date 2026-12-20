@@ -2259,7 +2259,12 @@ function rollbackSession(full) {
   clearTimeout(voice.timer); voice.timer = null;
   undoProv();
   if (!S) { mismatchCut(); return null; }
-  while (voice.hist.length > S.hist0) undoVoiceOps(voice.hist.pop());
+  while (voice.hist.length > S.hist0) {
+    const ops = voice.hist.pop();
+    // 入れ直す分は「あとで直した」に数えない（文全体で同じ所にもう一度入る。2026-12-19 の記録で出血が「あり→なし」と出ていた）
+    if (voice.watch) { const ks = new Set(ops.map((o) => `${o.t}:${o.field}:${o.k}`)); voice.watch = voice.watch.filter((w) => !ks.has(w.key)); }
+    undoVoiceOps(ops);
+  }
   ed.cur = S.cur; voice.lastSite = S.lastSite; voice.endedSite = S.endedSite;
   if (S.ctx) voice.ctx = { ...S.ctx };
   if ('pblock' in S) voice.pblock = S.pblock;
@@ -2433,6 +2438,7 @@ function renderVoice() {
     e.preventDefault();
     ed.jumpPick = !isJump();
     undoProv(); voice.pendingSpec = null;
+    if (!isJump()) { voice.toothSel = null; voice.specTooth = null; refresh(); } // 順にへ替えたら、飛び飛びで選んだ歯（3マスの囲み）を外し、数字をカーソルから入れる（2026-12-19）
     voiceMsg(startHint());
     if (voice.on && guideOn('start')) guide([{ tone: 'chime', text: isJump() ? '飛び飛び。歯と場所をどうぞ' : `順に。${siteSpeech(ed.seq[ed.cur])}から` }]);
   };
@@ -2494,15 +2500,18 @@ const SPEECH_FIX = [
   // 2026-12-05 の記録：「左上」→「左エ・左英・左目・左腕」、「左上5」→「左英語」、「左上6」→「左エロ」、「左下」→「左歯科」、「右上1」→「右上地」、「6番」→「6枚」
   [/(左|右)英語/g, '$1上5'], [/(左|右)エロ/g, '$1上6'], [/(左|右)(?:エ|英|目|腕)/g, '$1上'], [/(左|右)歯科/g, '$1下'],
   [/(右上|左上|右下|左下)\s*地(?!位)/g, '$1 1'], [/([1-8])\s*枚/g, '$1番'], [/交番/g, '5番'],
+  [/よし血\s*モード/g, '出血モード'], // 2026-12-19 の記録
   [/(出血|ポケット)\s*(?:マート|モート|モー[トド]?|もーど|マード)/g, '$1モード'], [/^\s*ポケモン\s*$/g, 'ポケットモード'], // 2026-12-13 夜の記録（「出血マート」で今の場所に出血＋が入っていた）
   [/てまえ|手前|まえ|マエ|前(?!部)/g, '近心'], [/おく|オク|奥|億|後ろ|うしろ|ウシロ/g, '遠心'], [/なか|ナカ|中(?![央王応を])/g, '中央'], // 後ろ＝遠心（2026-12-13 確認）
   // 部位の言葉の聞き間違い。「聞き取りの記録」で見つかったものを元に、音の組み合わせで読み替える
   [/(右上|左上|右下|左下)?\s*([1-8])?\s*([5五後高口公校甲工交好向広])?\s*倍速/g, (m, q, d, pre) => (q ? `${q}${d || ''} 口蓋側` : `${pre && d ? d : ''} 口蓋側`)],
   [/(右上|左上|右下|左下)?\s*([1-8])?\s*([5五後高口公校甲工交好向広])?\s*階/g, (m, q, d, pre) => (!pre && d !== '5' ? m : q ? `${q}${d || ''} 口蓋側` : `${pre && d ? d : ''} 口蓋側`)], // 「5階」＝口蓋側
-  [/頰側|ほお側|ほおがわ|頬がわ|きょうそく|右足|[教協共強胸京凶狭恐鏡境競秒驚予][側則速測即息足束底職]/g, '頬側'],
+  // 2026-12-19 の記録：「左上 頬側」→「吉田りえ足」「吉田利益教則」「石田りえ教則」「吉田龍馬教祖」「吉左右強速」、頬側→「行足」「（右下）で足」、舌側→「喘息」
+  [/[吉石]田\s*(?:りえ|リエ|理恵|利恵|利益|龍馬|竜馬|りょうま)|吉左右/g, '左上 '], [/(右上|左上|右下|左下)\s*で?\s*足/g, '$1 頬側'],
+  [/頰側|ほお側|ほおがわ|頬がわ|きょうそく|右足|[教協共強胸京凶狭恐鏡境競秒驚予行][側則速測即息足束底職祖]/g, '頬側'],
   [/甲甲|甲賀|高賀|工場|こうが(?!い)/g, '口蓋側'], // 2026-11-14 の記録（「甲賀園新4」「甲甲園44」「工場MC 4」）
   [/こうがい(?:側|そく|がわ)|口蓋がわ|[口公甲高校構郊工交広向好号後][外害蓋府布付凱街](?:側|そく|即|則|速|測|足|束|息)?/g, '口蓋側'],
-  [/ぜっそく|ぜつそく|舌がわ|したがわ|[舌絶接結][側速息則測足束底触]/g, '舌側'],
+  [/ぜっそく|ぜつそく|舌がわ|したがわ|喘息|[舌絶接結][側速息則測足束底触]/g, '舌側'],
   [/(^|[^A-Za-z])[NM]C(?![A-Za-z])/g, '$1近心'], [/妊娠|にんしん/g, '近心'], // 2026-11-14 の記録（「倍速NC 4」「工場MC 4」「妊娠4」）。後ろ読み（?<!）は Safari 16.4 より前で読めずアプリ全体が止まるので使わない
   [/きんしん|PC|ピーシー|検診|健診|検心|けんしん|[禁近金謹筋均菌勤][親心震振身新信森慎止進鍼神]/g, '近心'], [/[遠延円炎園援演塩]後/g, '遠心 5'], [/えんしん|えいしん|エイシン|[遠延円炎園援演塩]\s*[CＣシ](?![a-zA-Z])|[遠延円炎園援演塩返変雲俺][心伸信陣進身親新震振鍼神]/g, '遠心'], [/真ん中|まんなか|ちゅうおう|[中注宙柱忠][王央応を]|(側)王/g, (m, sd) => (sd ? sd + '中央' : '中央')],
   [/禁\s*(?=遠心)/g, '近心 '], // 「禁遠心」＝近心の聞き落とし＋遠心
@@ -2849,7 +2858,12 @@ function handleSpeech(raw, provisional = false, dry = false) {
   const specTarget = () => { const c = ctxNow(); return { t: c.t, side: c.side, pos: null, named: true }; };
   const specDone = (s, kind = 'spec', filled = false) => { voice.specTooth = { t: s.t, side: s.k[0], at: Date.now(), kind, filled }; if (!basic && s.k !== 'x') voice.pblock = { q: quad(s.t), side: s.k[0], at: Date.now() }; needTooth = false; };
   const firstSiteWord = toks.findIndex((t) => t.type === 'side' || t.type === 'pos');
-  let moved = false;
+  let moved = false, quadSaid = false;
+  // 飛び飛びでブロックを選んだら、カーソルをそのブロックの測る順番の最初へ（チャートもそこへ動く。番号なしの数字は今までどおり入れない。2026-12-20）
+  const blkCursor = (b) => {
+    const i = ed.seq.findIndex((x) => quad(x.t) === b.q && x.k[0] === b.side && !T[x.t].missing);
+    if (i >= 0) { ed.cur = i; voice.endedSite = null; voice.lastSite = null; }
+  };
   const cur = () => ed.seq[ed.cur];
   const setField = (site, field, val) => {
     const th = T[site.t];
@@ -2891,7 +2905,7 @@ function handleSpeech(raw, provisional = false, dry = false) {
       const nx = toks[toks.indexOf(tk) + 1];
       if (nx && nx.type === 'side') skipTok = nx;
       voice.pblock = { q: tk.q, side: nx && nx.type === 'side' ? nx.side : (pocketBlock() || { side: 'b' }).side, at: Date.now(), fresh: true };
-      blkSaid = voice.pblock; needTooth = true; voice.toothSel = null;
+      blkSaid = voice.pblock; needTooth = true; voice.toothSel = null; blkCursor(voice.pblock);
       continue;
     }
     if (useBlk && (tk.type === 'next' || tk.type === 'prev')) { // 「次」「戻る」：測る順番で次（前）のブロックへ（2026-12-13）
@@ -2901,14 +2915,24 @@ function handleSpeech(raw, provisional = false, dry = false) {
       const nb = order[Math.min(order.length - 1, Math.max(0, i < 0 ? 0 : i + (tk.type === 'next' ? 1 : -1)))];
       if (!nb || (b0 && nb.q === b0.q && nb.side === b0.side)) { done.push(tk.type === 'next' ? '最後のブロックです' : '最初のブロックです'); continue; }
       voice.pblock = { ...nb, at: Date.now(), fresh: true };
-      blkSaid = voice.pblock; needTooth = true; voice.toothSel = null;
+      blkSaid = voice.pblock; needTooth = true; voice.toothSel = null; blkCursor(voice.pblock);
       continue;
     }
+    // 歯の名前（「左下5」）を言ったら、ブロックを選んだ直後でも続きの部位・数字を入れる（2026-12-19：「左下6 頬側 近心 4」が入らなかった）
     if (needTooth && !tk.ban && ['side', 'pos', 'num', 'flag', 'all'].includes(tk.type)) {
       if (!needMsg) done.push('歯の番号が聞き取れませんでした。入力していません'); needMsg = true; blocked = true;
       continue;
     }
-    if (tk.type === 'tooth') { moveToTarget(); blocked = false; target = { t: tk.t, side: null, pos: null, named: true, tooth: true }; }
+    if (tk.type === 'tooth') { moveToTarget(); blocked = false; needTooth = false; target = { t: tk.t, side: null, pos: null, named: true, tooth: true }; }
+    else if (tk.type === 'quad' && !useBlk && !dry) { // 順に：「左下」「左下 頬側」＝そのブロックの測る順番の最初の部位へ（側を言わなければ頬側。2026-12-19）
+      moveToTarget(); blocked = false;
+      const nx = toks[toks.indexOf(tk) + 1], sd = nx && nx.type === 'side' ? nx.side : 'b';
+      if (nx && nx.type === 'side') skipTok = nx;
+      let i = ed.seq.findIndex((x) => quad(x.t) === tk.q && !T[x.t].missing && (basic || x.k[0] === sd));
+      if (i < 0) i = ed.seq.findIndex((x) => quad(x.t) === tk.q && !T[x.t].missing);
+      if (i < 0) { done.push(`${QNAME[tk.q]}は測る歯がありません`); blocked = true; continue; }
+      ed.cur = i; voice.endedSite = null; voice.toothSel = null; voice.lastSite = null; moved = true; quadSaid = true;
+    }
     else if (tk.type === 'badtooth' || tk.type === 'quad') { target = null; blocked = true; done.push('歯の名前が聞き取れませんでした（上下か番号が抜けています）。入力していません'); }
     else if (tk.type === 'side' || tk.type === 'pos') {
       if (blocked || basic) continue;
@@ -3043,6 +3067,7 @@ function handleSpeech(raw, provisional = false, dry = false) {
     const said = b.k === 'x' ? '' : [saidSide ? sideName(b.t, b.k[0]) : '', saidPos ? POS[b.k[1]] : ''].filter(Boolean).join(' '); // 言った場所の言葉だけ（「うら」→口蓋側、「前」→近心）
     const posW = voice.toothSel ? '' : ` ${POS[b.k[1]]}`; // 歯と側だけ選んだときは、近心などを言わない
     if (reply === 'tone') moveItem = { tone: 'pop' };
+    else if (quadSaid && !hasTooth) moveItem = { reply: true, text: b.k === 'x' ? `${toothName(b.t)}から` : `${toothName(b.t)} ${sideName(b.t, b.k[0])} ${POS[b.k[1]]}から` }; // 順にで「左下」：どこから測るかを言う
     else if (hasTooth) moveItem = { reply: true, text: b.k === 'x' || !(reply === 'full' || saidSite) ? toothName(b.t) : reply === 'each' ? `${toothName(b.t)} ${said}` : `${toothName(b.t)} ${sideName(b.t, b.k[0])}${posW}` };
     else if (reply === 'full') moveItem = { reply: true, text: `${sideName(b.t, b.k[0])}${posW}` };
     else if (reply === 'each' && said) moveItem = { reply: true, text: said };
