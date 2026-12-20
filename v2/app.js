@@ -2465,7 +2465,8 @@ function showVoiceHelp() {
       ${row('「右上6 口蓋側 近心 5」', '<b>場所を指定</b>して1か所入れる（続けて「遠心 4」で同じ歯）')}
       ${row('「左上7 うら まえ 4」', '「左上7 口蓋側 近心 4」と同じ')}
       ${row('チャートを押す →「4 4 4」', '押した所から入れる（「近心 4」なら押した歯の近心）')}
-      ${row('「右上6」', 'その歯へ移動して、そこから順に入れる')}
+      ${row('「右上6」', 'その歯へ移動して、そこから順に入れる（飛び飛びでも、その歯の最初の部位から）')}
+      ${row('<b>おすすめ</b>「右上 頬側」→「7番 近心 4」', '<b>範囲を先に言う</b>と、1回に話す言葉が短くなり聞き違いが減ります。「右上7番 頬側 近心 4」「右上 頬側 7番 近心 4」など、どの順番でも入ります')}
       ${row('「取り消し」', '最後に入れた<b>歯1本分</b>を取り消す。その歯から言い直せる')}
       ${row('「戻る」「次」', 'カーソルを1つ戻す・進める')}
     </table></section>
@@ -2961,7 +2962,9 @@ function handleSpeech(raw, provisional = false, dry = false) {
     if (!target) return;
     const i = resolve(target);
     // 歯（と側）だけで場所を言わなかったときは、近心などをまだ決めない（「左上7 頬側」→ 3マスを囲み、次の「近心」「中央」「遠心」で決める。2026-11-15 利用者の希望）
-    if (i >= 0) { ed.cur = i; voice.endedSite = null; moved = true; voice.toothSel = !basic && !target.pos ? { t: target.t, side: ed.seq[i].k[0] } : null; } else blocked = true;
+    // 飛び飛びで歯だけ（「7番」「右下7」）：その歯の測る順番の最初の部位を選ぶ（続けて「4」でそこに入る。部位を言えばそこへ。2026-12-20 利用者の希望）
+    const pickOnly = !basic && !target.pos;
+    if (i >= 0) { ed.cur = i; voice.endedSite = null; moved = true; voice.toothSel = pickOnly && !jump ? { t: target.t, side: ed.seq[i].k[0] } : null; voice.toothPick = pickOnly && jump ? { t: target.t, side: ed.seq[i].k[0], cur: i } : null; } else blocked = true;
     target = null;
   };
   const undoLast = () => {
@@ -3054,13 +3057,16 @@ function handleSpeech(raw, provisional = false, dry = false) {
         continue;
       }
       // 飛び飛びで「5番 433」「右上5 433」（場所を言わずに数字だけ）：その歯の側の部位の数（6点法3・4点法2）と同じときだけ入れる（隣の歯にはみ出さない。2026-12-13）
-      if (jump && !basic && ((tg && tg.tooth && !tg.pos) || (!tg && voice.toothSel)) && tk.vals.length > 1) {
+      const pick = !tg && voice.toothPick && voice.toothPick.cur === ed.cur ? voice.toothPick : null; // 歯だけ選んで最初の部位にいる（数字の数を確かめて、隣の歯にはみ出さない）
+      const nAll = toks.reduce((n, t) => n + (t.type === 'num' && !t.ban ? t.vals.length : 0), 0); // 「4 3 3 2」は数字が別々に届くことがある
+      if (jump && !basic && ((((tg && tg.tooth && !tg.pos) || (!tg && voice.toothSel)) && tk.vals.length > 1) || (pick && nAll > 1))) {
         const need = is4(ed.exam) ? 2 : 3;
-        if (tk.vals.length !== need) {
+        if (pick ? nAll > need : tk.vals.length !== need) { // 歯だけ選んだときは、多すぎるときだけ断る（「4 3」で2か所入れて、続きはあとでもよい）
           target = null; blocked = true;
-          const ht = tg ? tg.t : voice.toothSel.t, hs = (tg && tg.side) || (voice.toothSel && voice.toothSel.side) || cur().k[0];
+          const sel = voice.toothSel || pick, ht = tg ? tg.t : sel.t, hs = (tg && tg.side) || (sel && sel.side) || cur().k[0];
           const ord = ed.seq.filter((x) => x.t === ht && x.k[0] === hs && !x.opt).map((x) => POS[x.k[1]]).join('・');
-          done.push(`数字は${need}つ言ってください（${ord}の順）。入力していません`);
+          const m = `数字は${need}つ言ってください（${ord}の順）。入力していません`;
+          if (!done.includes(m)) done.push(m);
           continue;
         }
       }
@@ -3123,7 +3129,7 @@ function handleSpeech(raw, provisional = false, dry = false) {
     echoes.push({ full: `${toothName(f.t)} ${sideName(f.t, f.k[0])} ${POS[f.k[1]]}${from} ${vals}`,
       short: `${hasTooth || f.t !== ctx0.t ? `${toothName(f.t)} ` : ''}${f.k[0] !== ctx0.side ? `${sideName(f.t, f.k[0])} ` : ''}${POS[f.k[1]]}${from} ${vals}` });
   }
-  if (ops.length) voice.toothSel = null; // 入れたら、その場所に決まる
+  if (ops.length) { voice.toothSel = null; voice.toothPick = null; } // 入れたら、その場所に決まる
   if (moved && !ops.length) {
     done.push(voice.toothSel ? `${toothName(cur().t)}　${sideName(cur().t, cur().k[0])} へ移動しました（部位をどうぞ）` : `${siteName(cur().t, cur().k)} へ移動しました`);
     // 移動しただけのあとは、続きの「中央」「プラス」も移動先に（前に直していた歯や、前に入れた部位に付けない）
@@ -3149,6 +3155,7 @@ function handleSpeech(raw, provisional = false, dry = false) {
     const posW = voice.toothSel ? '' : ` ${POS[b.k[1]]}`; // 歯と側だけ選んだときは、近心などを言わない
     if (reply === 'tone') moveItem = { tone: 'pop' };
     else if (quadSaid && !hasTooth) moveItem = { reply: true, text: b.k === 'x' ? `${toothName(b.t)}から` : `${toothName(b.t)} ${sideName(b.t, b.k[0])} ${POS[b.k[1]]}から` }; // 順にで「左下」：どこから測るかを言う
+    else if (hasTooth && voice.toothPick && voice.toothPick.cur === ed.cur && b.k !== 'x') moveItem = { reply: true, text: `${toothName(b.t)} ${sideName(b.t, b.k[0])} ${POS[b.k[1]]}から` }; // 飛び飛びで歯だけ：どこから入るかを言う
     else if (hasTooth) moveItem = { reply: true, text: b.k === 'x' || !(reply === 'full' || saidSite) ? toothName(b.t) : reply === 'each' ? `${toothName(b.t)} ${said}` : `${toothName(b.t)} ${sideName(b.t, b.k[0])}${posW}` };
     else if (reply === 'full') moveItem = { reply: true, text: `${sideName(b.t, b.k[0])}${posW}` };
     else if (reply === 'each' && said) moveItem = { reply: true, text: said };
