@@ -930,3 +930,6 @@ body.pr-portrait #print .chart i.dif { font-size: 6pt; }
 .mfx small { flex-basis: 100%; color: #64748b; font-size: 12px; }
 .mfx small b.ng { color: #c2410c; }
 .mfh { font-weight: 700; margin: 10px 0 2px; }
+
+/* 動揺モード（声）：下の「入力中：右下5 の動揺度」は帯と同じなので隠す（2026-12-20） */
+.editor.vmob .pad-status { display: none; }
