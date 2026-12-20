@@ -933,3 +933,8 @@ body.pr-portrait #print .chart i.dif { font-size: 6pt; }
 
 /* 動揺モード（声）：下の「入力中：右下5 の動揺度」は帯と同じなので隠す（2026-12-20） */
 .editor.vmob .pad-status { display: none; }
+/* 音声入力の言い方の決まり（2026-12-21） */
+.vhelp .vhcols { align-items: start; }
+.vhelp .vhcols section { break-inside: avoid; }
+.vhelp .vhnote { font-size: 13px; color: var(--muted, #555); margin: 0 0 6px; }
+.vhelp td.say { white-space: normal; width: 42%; }
