@@ -2915,7 +2915,8 @@ function handleSpeech(raw, provisional = false, dry = false) {
   let blkSaid = null, skipTok = null, needMsg = false;
   // ブロックを選んだ直後（まだ歯を言っていない）は、歯の番号のない部位・数字を入れない（前の歯に入らないように）
   let needTooth = useBlk && !!voice.pblock && !!voice.pblock.fresh && !(voice.specTooth && voice.specTooth.kind === 'tap' && voice.specTooth.at > voice.pblock.at);
-  if (useBlk) { // 部位の言葉のすぐ前の数字1つ（1〜8）は、ブロックの歯の番号（「5 近心 4」）。前が部位の言葉なら深さ（「近心 4 遠心 3」）
+  // 順にでも同じ（「6 遠心」＝今のブロックの6番の遠心、「左下 舌側 6 近心」の6は歯の番号。2026-12-20：深さとして入っていた・「歯の名前が聞き取れません」になっていた）
+  if (!basic) { // 部位の言葉のすぐ前の数字1つ（1〜8）は、ブロックの歯の番号（「5 近心 4」）。前が部位の言葉なら深さ（「近心 4 遠心 3」）
     toks = toks.map((t, i) => (t.type === 'num' && !t.ban && t.vals.length === 1 && t.vals[0] >= 1 && t.vals[0] <= 8 && toks[i + 1] && ['pos', 'side'].includes(toks[i + 1].type)
       && !(toks[i - 1] && toks[i - 1].type === 'pos') ? { ...t, ban: true } : t));
   }
@@ -3038,7 +3039,8 @@ function handleSpeech(raw, provisional = false, dry = false) {
         continue;
       }
       // 「5番 中央 4」「右上6 口蓋側 近心 5」のように1か所だけ言い直したときは、入れたあとカーソルを元の場所に戻す
-      const back = target && (target.pos || (basic && target.named)) && tk.vals.length === 1 ? { cur: ed.cur, ended: voice.endedSite } : null;
+      // ただし順にで同じ文の中でブロック名を言ったとき（「右上 口蓋側 7 遠心 5」）は、そこへ移って続ける（ブロックの最初に戻らない。2026-12-20）
+      const back = target && (target.pos || (basic && target.named)) && tk.vals.length === 1 && !quadSaid ? { cur: ed.cur, ended: voice.endedSite } : null;
       // 飛び飛び：場所を言わずに数字だけのときは、直前に歯を言った・押して選んだ・続けて入れているときだけ
       if (jump && !target && !(voice.specTooth && ['move', 'tap', 'seq'].includes(voice.specTooth.kind))) {
         blocked = true;
