@@ -1662,18 +1662,25 @@ function voiceInterim(text) {
     if (area || voice.junkCut || voice.specCut) cutRec(area ? 'エリアの区切り' : voice.junkCut ? '聞き取れない言葉' : '部位指定');
   }, voice.mode === 'bop' ? VOICE_EARLY_BOP_MS : VOICE_EARLY_MS);
 }
+function holdNum(text, ops) {
+  if (voice.mode === 'ppd' && !(ops || []).length && /^\s*[1-8１-８一二三四五六七八]\s*$/.test(text) && /聞き取れません/.test(voice.lastResult || '')) voice.numHold = { n: text.trim(), at: Date.now() };
+}
 function voiceFinal(text) {
   clearTimeout(voice.timer); voice.timer = null;
   if (voice.discard) { voice.discard = false; voice.interim = ''; voice.ngNext = false; return; } // フットスイッチで取り消した文
+  // iPhone は「5番 近心」を「5」と「番禁」に切って届けることがある：数字だけで断ったあと3秒以内に「番…」が来たら、つなげて読む（2026-12-27）
+  const hold = voice.numHold; voice.numHold = null;
+  if (hold && Date.now() - hold.at < 3000 && /^\s*[番板]/.test(text.normalize('NFKC'))) { text = hold.n + text.trim(); undoProv(); }
   const startIdx = voice.prov ? voice.prov.cur : ed.cur; // 話し始めたときのカーソル
   if (voice.prov && sameSpeech(voice.prov.text, text) && !CMD_RE.test(text)) { // 仮入力のまま確定
     const g = voice.prov.guide, quiet = /秒の間/.test(voice.cutReason || '');
     const pops = voice.prov.ops, gg = quiet ? quietGuide(g) : g;
-    voice.prov = null; voice.cue = null; voice.bopPopN = 0; addVoiceLog(text, startIdx, pops, gg); guide(gg); return;
+    voice.prov = null; voice.cue = null; voice.bopPopN = 0; holdNum(text, pops); addVoiceLog(text, startIdx, pops, gg); guide(gg); return;
   }
   if (!voice.prov) voice.cue = ed.cur;
   undoProv(); // 仮入力と違う文で確定したら、仮入力を戻してから入れ直す
   voice.lastOps = handleSpeech(text);
+  holdNum(text, voice.lastOps);
   markVoiceOps(voice.lastOps);
   ppdCue();
   voice.cue = null;
@@ -2478,6 +2485,7 @@ const VOICE_RULES = [
   { h: '2. ポケットの入れ方（順に・飛び飛び）', note: '検査を開いたときに自動で選びます。帯のボタンで切り替え。', rows: [
     ['<b>→ 順に</b>「3 3 4」', '空のチャート向け。今の場所から順に入れて進む'],
     ['順に「左下」「左下 舌側」', 'そのブロックの測る順番の最初へ（側を言わなければ頬側）'],
+    ['「舌側」「頬側」だけ', '今の歯のまま、その側へ。飛び飛びで範囲を選んだ直後は、その範囲の反対側を選び直す（「左上」のあと「舌側」→左上 口蓋側）'],
     ['<b>↔ 飛び飛び</b>', 'ほぼ入力済みの検査向け。場所を決めてから数字。入れてもカーソルはその場所に残る'],
     ['「次」「戻る」', '順に：1部位ずつ／飛び飛び：ブロックごと（その言葉だけを言ったとき）'],
   ] },
@@ -2579,7 +2587,7 @@ const SPEECH_FIX = [
   [/ごき心|ご自身|後自身/g, '5 近心'], [/[1一]?杯の|排尿/g, '排膿'], [/^\s*[-−－]\s*$/g, 'マイナス'], // 2026-12-27 の記録（「ごき心」「ご自身」＝5近心、「排尿」「杯の」＝排膿、「-」だけ＝マイナス）
   [/きんしん|PC|ピーシー|検診|健診|検心|けんしん|[禁近金謹筋均菌勤][親心震振身新信森慎止進鍼神]/g, '近心'], [/[遠延円炎園援演塩]後/g, '遠心 5'], [/えんしん|えいしん|エイシン|[遠延円炎園援演塩]\s*[CＣシ](?![a-zA-Z])|[遠延円炎園援演塩返変雲俺][心伸信陣進身親新震振鍼神]/g, '遠心'], [/真ん中|まんなか|ちゅうおう|[中注宙柱忠][王央応を]|(側)王/g, (m, sd) => (sd ? sd + '中央' : '中央')],
   [/禁\s*(?=遠心)/g, '近心 '], // 「禁遠心」＝近心の聞き落とし＋遠心
-  [/[合轟](?=\s*(?:近心|遠心|中央))/g, '5 '], [/^\s*を(?=\s*(?:近心|遠心|中央))/g, '5 '], [/涙(?=\s*(?:近心|遠心|中央))/g, '7 '], [/([1-8])\s*金\s*\1(?![0-9])/g, '$1 近心'], [/([1-8])\s*[金親](?=\s|$)/g, '$1 近心'], [/労金/g, '5 近心'], // 2026-12-27 の記録（「合禁止」「轟禁止」＝5近心、「涙金親」＝7近心、「7金」＝7近心）
+  [/[合轟](?=\s*(?:近心|遠心|中央))/g, '5 '], [/^\s*を(?=\s*(?:近心|遠心|中央))/g, '5 '], [/(近心|遠心|中央)\s*用/g, '$1 4'], [/涙(?=\s*(?:近心|遠心|中央))/g, '7 '], [/([1-8])\s*金\s*\1(?![0-9])/g, '$1 近心'], [/([1-8])\s*[金親](?=\s|$)/g, '$1 近心'], [/労金/g, '5 近心'], [/^\s*(?:岸|石井)さん\s*$/g, '近心 3'], [/板金/g, '番 近心'], [/番\s*[金親禁](?=\s|$)/g, '番 近心'], [/番\s*円(?=\s|$)/g, '番 遠心'], // 2026-12-27 14:13 の記録（「岸さん」「石井さん」＝近心3、「5」のあと「板金」） // 2026-12-27 の記録（「3円信用」＝3遠心4（用＝よん）、「合禁止」「轟禁止」＝5近心、「涙金親」＝7近心、「7金」＝7近心）
   [/ぷらす|\+|クラス|グラス|ブラス/g, 'プラス'], [/ぜんぶ|全部|前部/g, '全部'], [/まいなす/g, 'マイナス'], [/はいのう|排のう/g, '排膿'],
 ];
 // 数字の読み。読みだけでできている部分（ひらがな・カタカナ・同じ音の漢字の並び）に限って数字に直す
@@ -2959,6 +2967,11 @@ function handleSpeech(raw, provisional = false, dry = false) {
   if (voice.mode === 'bop' && (dry || (view.name === 'editor' && ed.exam))) return handleBopSpeech(raw, provisional, dry);
   if (!dry && (view.name !== 'editor' || !ed.exam)) return null;
   let toks = tokenizeSpeech(raw);
+  // 飛び飛びで範囲を選んだ直後（まだ歯を言っていない）に側だけ（「舌側」）：今の上下のまま、その側の範囲を選び直す（2026-12-27：「左上」のあと「絶息」が断られていた）
+  // 歯が決まっているときは、今までどおりその歯のまま側を変える（「左上7 頬側」で「うら」→左上7 口蓋側）
+  if (!dry && toks.length === 1 && toks[0].type === 'side' && usePocketBlock() && voice.pblock && voice.pblock.fresh && !(voice.specTooth && voice.specTooth.kind === 'tap' && voice.specTooth.at > voice.pblock.at)) {
+    return handleSpeech(`${QNAME[voice.pblock.q]} ${toks[0].side === 'l' ? '舌側' : '頬側'}`, provisional, dry);
+  }
   if (provisional && (!toks.length || toks.some((t) => ['undo', 'prev', 'next', 'stop'].includes(t.type)))) return null;
   if (!dry && ed.mode !== 'ppd') ed.mode = 'ppd';
   const jump = !dry && isJump();
