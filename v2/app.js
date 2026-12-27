@@ -1807,7 +1807,10 @@ function markVoiceOps(ops) {
   voice.dupSeen ||= new Set();
   const dnew = dups.filter((d) => !voice.dupSeen.has(d));
   dnew.forEach((d) => voice.dupSeen.add(d));
-  if (dnew.length && guideOn('enabled')) playTone('dup');
+  // 出血・排膿がもう入っていたときは、入れたときと同じ「ポッ」（ポポッだと入らなかったと思って言い直していた。2026-12-27 利用者の希望）。深さはポポッのまま
+  const dFlag = dnew.filter((d) => !d.endsWith(':ppd')), dPpd = dnew.filter((d) => d.endsWith(':ppd'));
+  if (dFlag.length && guideOn('enabled')) playTone('pop');
+  if (dPpd.length && guideOn('enabled')) playTone('dup');
   if (chk.length) {
     voice.warn = [voice.warn, `確かめて：${chk.map((c) => c.text).join('、')}（入れました）`].filter(Boolean).join('／');
     renderVoice();
@@ -1920,12 +1923,26 @@ function voiceToggle(mode = 'ppd') {
     if (guideOn('start')) guide([{ tone: 'chime', text: startText() }]);
   }
 }
+// 出血モードは、ポケットを測っていた範囲から始める（2026-12-27 利用者の希望）。
+// カーソルが次の範囲に移ったばかりで、その範囲にまだ数字が1つもなければ、直前に測った範囲から
+function bopStartCtx() {
+  if (!ed.exam || !ed.seq || isBasic(ed.exam)) return null;
+  const T = ed.exam.teeth, blk = (st) => st && st.k && st.k !== 'x' ? { q: quad(st.t), side: st.k[0] === 'l' ? 'l' : 'b' } : null;
+  const same = (a, b) => a && b && a.q === b.q && a.side === b.side;
+  const has = (b) => ed.seq.some((st) => same(blk(st), b) && !T[st.t].missing && T[st.t].ppd[st.k] != null);
+  const cur = blk(ed.seq[ed.cur]);
+  if (!cur || !ed.seq.some((st) => blk(st) && !T[st.t].missing && T[st.t].ppd[st.k] != null)) return null; // まだ何も測っていなければ右上 頬側から
+  if (has(cur)) return cur;
+  for (let i = ed.cur - 1; i >= 0; i--) { const b = blk(ed.seq[i]); if (b && !same(b, cur)) return has(b) ? b : cur; }
+  return cur;
+}
 function setVoiceMode(mode) {
   voice.mode = mode;
   voice.ctxCue = null; voice.bopPopN = 0;
   voice.bopTooth = null; voice.bopLast = null; voice.mobTooth = null;
   undoProv();
-  if (mode === 'bop' || mode === 'mob') voice.ctx = { q: 1, side: 'b' }; // 出血モードは、いつも右上 頬側から始める（2026-10-13 利用者の指定）。動揺モードも右上から
+  if (mode === 'bop' || mode === 'mob') voice.ctx = { q: 1, side: 'b' }; // 動揺モードは右上から。出血モードは、何も入っていなければ右上 頬側から（2026-10-13 利用者の指定）
+  if (mode === 'bop') { const c = bopStartCtx(); if (c) voice.ctx = c; }
   if (mode === 'mob' && ed.exam) ed.mob = Math.max(0, MOB_SEQ.findIndex((t) => !ed.exam.teeth[t].missing && ed.exam.teeth[t].mob == null));
   if (voice.on || mode === 'bop') { ed.mode = mode; refresh(); }
 }
@@ -2491,6 +2508,7 @@ const VOICE_RULES = [
     ['チャートを押す →「4 4 4」', '押した所から入れる'],
   ] },
   { h: '7. 出血モード・動揺度', rows: [
+    ['「出血モード」', 'ポケットを測っていた範囲から始める（次の範囲に移ったばかりで数字がなければ、直前の範囲）。「ポケットモード」で元のカーソルへ戻る'],
     ['出血「右上 頬側」', '入れる列を決める（「口蓋側」だけで反対側へ）'],
     ['出血「7 遠心 近心」「3 全部」', '今の列の7番に出血・3番の3部位すべてに出血'],
     ['出血「マイナス」「排膿」', '直前の分を外す・排膿にする'],
@@ -2527,7 +2545,9 @@ function showVoiceHelp() {
 
 // 患者さんへの声かけ。入力の言葉ではないので、聞き取った文から黙って取り除く（2026-11-14 利用者の希望。「はい」で警告が鳴っていた）
 const CHATTER = /はい(?!のう|膿)|ハイ|失礼(?:します|しました|いたします)?|しつれいします|お疲れ(?:さま|様)(?:でした)?|おつかれさま(?:でした)?|楽に(?:して)?(?:ください)?|らくに(?:して)?(?:ください)?|お口を?|(?:もう少し|もうちょっと)?(?:開けて|あけて|閉じて|とじて|閉めて|しめて)(?:ください)?|ゆすいで(?:ください)?|うがい(?:して)?(?:ください)?|大丈夫(?:です|ですか|だよ|ですよ)?|だいじょうぶ(?:です)?|痛(?:かったら|ければ|いときは|い時は)(?:左?手を)?(?:上げて|あげて)?(?:ください)?|風が出ます|水が出ます|椅子を?(?:倒し|起こし)ます|(?:倒し|起こし)ます|ください|お願いします|おねがいします/g;
-const stripChatter = (s) => s.replace(CHATTER, ' ');
+// 「やめて」「しないで」が入った長い文は、患者さんとの会話なので何も入れない（「やめてよ午後しないで」が5遠心に入った。2026-12-27）
+const CHAT_SENT = /やめて|しないで/;
+const stripChatter = (s) => (s.replace(/[\s、。,.!?！？]/g, '').length >= 9 && CHAT_SENT.test(s) ? '' : s.replace(CHATTER, ' '));
 // 聞き取った文字を、入力の指示（トークン）に分ける
 const KD = { '〇': 0, '零': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9 };
 const SPEECH_FIX = [
@@ -2554,10 +2574,12 @@ const SPEECH_FIX = [
   [/頰側|ほお側|ほおがわ|頬がわ|きょうそく|右足|[教協共強胸京凶狭恐鏡境競秒驚予行][側則速測即息足束底職祖]/g, '頬側'],
   [/甲甲|甲賀|高賀|工場|こうが(?!い)/g, '口蓋側'], // 2026-11-14 の記録（「甲賀園新4」「甲甲園44」「工場MC 4」）
   [/こうがい(?:側|そく|がわ)|口蓋がわ|[口公甲高校構郊工交広向好号後][外害蓋府布付凱街](?:側|そく|即|則|速|測|足|束|息)?/g, '口蓋側'],
-  [/ぜっそく|ぜつそく|舌がわ|したがわ|喘息|[舌絶接結][側速息則測足束底触]/g, '舌側'],
+  [/ぜっそく|ぜつそく|舌がわ|したがわ|喘息|[舌絶接結][側速息則測足束底触]|絶食/g, '舌側'],
   [/(^|[^A-Za-z])[NM]C(?![A-Za-z])/g, '$1近心'], [/妊娠|にんしん/g, '近心'], // 2026-11-14 の記録（「倍速NC 4」「工場MC 4」「妊娠4」）。後ろ読み（?<!）は Safari 16.4 より前で読めずアプリ全体が止まるので使わない
+  [/ごき心|ご自身|後自身/g, '5 近心'], [/[1一]?杯の|排尿/g, '排膿'], [/^\s*[-−－]\s*$/g, 'マイナス'], // 2026-12-27 の記録（「ごき心」「ご自身」＝5近心、「排尿」「杯の」＝排膿、「-」だけ＝マイナス）
   [/きんしん|PC|ピーシー|検診|健診|検心|けんしん|[禁近金謹筋均菌勤][親心震振身新信森慎止進鍼神]/g, '近心'], [/[遠延円炎園援演塩]後/g, '遠心 5'], [/えんしん|えいしん|エイシン|[遠延円炎園援演塩]\s*[CＣシ](?![a-zA-Z])|[遠延円炎園援演塩返変雲俺][心伸信陣進身親新震振鍼神]/g, '遠心'], [/真ん中|まんなか|ちゅうおう|[中注宙柱忠][王央応を]|(側)王/g, (m, sd) => (sd ? sd + '中央' : '中央')],
   [/禁\s*(?=遠心)/g, '近心 '], // 「禁遠心」＝近心の聞き落とし＋遠心
+  [/[合轟](?=\s*(?:近心|遠心|中央))/g, '5 '], [/^\s*を(?=\s*(?:近心|遠心|中央))/g, '5 '], [/涙(?=\s*(?:近心|遠心|中央))/g, '7 '], [/([1-8])\s*金\s*\1(?![0-9])/g, '$1 近心'], [/([1-8])\s*[金親](?=\s|$)/g, '$1 近心'], [/労金/g, '5 近心'], // 2026-12-27 の記録（「合禁止」「轟禁止」＝5近心、「涙金親」＝7近心、「7金」＝7近心）
   [/ぷらす|\+|クラス|グラス|ブラス/g, 'プラス'], [/ぜんぶ|全部|前部/g, '全部'], [/まいなす/g, 'マイナス'], [/はいのう|排のう/g, '排膿'],
 ];
 // 数字の読み。読みだけでできている部分（ひらがな・カタカナ・同じ音の漢字の並び）に限って数字に直す
